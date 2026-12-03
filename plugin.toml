@@ -1,12 +1,12 @@
 id = "fgbg.leetcode-runner"
 name = "LeetCode Runner"
-version = "0.1.0"
+version = "0.1.1"
 description = "Solve LeetCode problems in the IDE: fetch the statement, write code, run and submit against the official judge."
 authors = ["fgbg"]
 license = "Apache-2.0"
 categories = ["tools"]
 icon = "icon.svg"
-engines.openidea = "^1.11"
+engines.openidea = "^1.14"
 wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
 
@@ -22,23 +22,28 @@ optional = [
   "net:myip.ipip.net",
 ]
 
+# Coding-side LC tools until OpenIDEA ships customEditors.toolbar.
+[[contributes.providers]]
+kinds = ["code-lenses"]
+languages = ["*"]
+
 [[contributes.commands]]
 id = "run"
 title = "LeetCode Runner: Run Solution"
 category = "LeetCode Runner"
-icon = "run"
+icon = "icons/run.svg"
 
 [[contributes.commands]]
 id = "submit"
 title = "LeetCode Runner: Submit Solution"
 category = "LeetCode Runner"
-icon = "upload"
+icon = "icons/submit.svg"
 
 [[contributes.commands]]
 id = "testcase"
 title = "LeetCode Runner: Edit Testcase"
 category = "LeetCode Runner"
-icon = "file-code"
+icon = "icons/testcase.svg"
 
 [[contributes.commands]]
 id = "show-list"
@@ -127,18 +132,6 @@ id = "account"
 title = "LeetCode Runner"
 icon = "icon.svg"
 location = "right"
-
-[[contributes.menus]]
-menu = "editor.title"
-command = "run"
-
-[[contributes.menus]]
-menu = "editor.title"
-command = "submit"
-
-[[contributes.menus]]
-menu = "editor.title"
-command = "testcase"
 
 [[contributes.secrets]]
 name = "leetcode-cookie"

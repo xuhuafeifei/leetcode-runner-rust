@@ -126,20 +126,11 @@
     font: inherit; font-size: 12.5px; margin: 0 0 12px; padding: 4px 10px;
     border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
   }
-  .actions {
-    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-    margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--line);
-  }
   .action {
-    font: inherit; font-size: 12.5px; font-weight: 600; margin: 0; padding: 6px 12px;
+    font: inherit; font-size: 12.5px; font-weight: 600; margin: 8px 0 0; padding: 6px 12px;
     border: 1px solid var(--accent); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer;
   }
   .action:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-  .action:disabled { opacity: .55; cursor: default; }
-  .action.primary {
-    background: var(--accent); color: #fff; border-color: var(--accent);
-  }
-  .action.primary:hover { filter: brightness(1.05); }
   .result {
     margin-top: 16px; padding: 12px 14px; border-radius: 10px;
     border: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 92%, var(--chip));
@@ -171,11 +162,6 @@
   <main>
     <section id="panel-problem" role="tabpanel">
       <h1 id="title"><span class="loading" id="title-loading">Loading…</span></h1>
-      <div class="actions" id="actions">
-        <button type="button" class="action primary" data-action="run" id="btn-run">Run</button>
-        <button type="button" class="action" data-action="submit" id="btn-submit">Submit</button>
-        <button type="button" class="action" data-action="testcase" id="btn-testcase">Testcase</button>
-      </div>
       <div id="content"><p class="hint" id="waiting">Waiting for the statement.</p></div>
       <div id="result"></div>
     </section>
@@ -204,27 +190,10 @@
     el('tab-history').textContent = t('tab.history', 'History');
     el('back-solutions').textContent = t('solutions.back', '← Solutions');
     el('back-history').textContent = t('history.back', '← History');
-    el('btn-run').textContent = t('action.run', 'Run');
-    el('btn-submit').textContent = t('action.submit', 'Submit');
-    el('btn-testcase').textContent = t('action.testcase', 'Testcase');
     const loading = el('title-loading');
     if (loading) loading.textContent = t('statement.loading', 'Loading…');
     const waiting = el('waiting');
     if (waiting) waiting.textContent = t('statement.waiting', 'Waiting for the statement.');
-  }
-
-  function setBusy(busy) {
-    ['btn-run', 'btn-submit', 'btn-testcase'].forEach((id) => {
-      const button = el(id);
-      if (button) button.disabled = !!busy;
-    });
-  }
-
-  function showWorking() {
-    setBusy(true);
-    el('result').innerHTML = '<div class="result pending"><span class="loading">' +
-      t('statement.loading', 'Loading…') + '</span></div>';
-    el('result').scrollIntoView({ block: 'nearest' });
   }
 
   function show(next) {
@@ -343,13 +312,11 @@
       enhanceImages(el('content'));
     }
     if (payload.result !== undefined) {
-      setBusy(false);
       el('result').innerHTML = payload.result;
       enhanceCodeBlocks(el('result'));
       el('result').scrollIntoView({ block: 'nearest' });
     }
     if (payload.error !== undefined) {
-      setBusy(false);
       el('result').innerHTML = '<div class="result bad"><b>' + payload.error + '</b></div>';
       el('result').scrollIntoView({ block: 'nearest' });
     }
@@ -371,26 +338,13 @@
     el('back-solutions').onclick = () => { el('back-solutions').hidden = true; setLoading('solutions'); send('solutions'); };
     el('back-history').onclick = () => { el('back-history').hidden = true; setLoading('history'); send('history'); };
     document.addEventListener('click', (event) => {
-      const action = event.target.closest('[data-action]');
-      if (action) {
-        const kind = action.getAttribute('data-action');
-        if (kind === 'run' || kind === 'submit') {
-          event.preventDefault();
-          showWorking();
-          send(kind);
-          return;
-        }
-        if (kind === 'testcase') {
-          event.preventDefault();
-          send('testcase');
-          return;
-        }
-        if (kind === 'refresh-result') {
-          event.preventDefault();
-          el('result').innerHTML = '<div class="result pending"><span class="loading">' + t('statement.loading', 'Loading…') + '</span></div>';
-          send('refresh-result');
-          return;
-        }
+      const refresh = event.target.closest('[data-action="refresh-result"]');
+      if (refresh) {
+        event.preventDefault();
+        show('problem');
+        el('result').innerHTML = '<div class="result pending"><span class="loading">' + t('statement.loading', 'Loading…') + '</span></div>';
+        send('refresh-result');
+        return;
       }
       const apply = event.target.closest('[data-apply]');
       if (apply) {

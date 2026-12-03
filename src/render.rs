@@ -692,12 +692,24 @@ pub fn solutions_fragment(list: &crate::model::SolutionList) -> String {
             .upvote_count
             .map(|votes| format!(" · {}", tr("solutions.votes").replace("{votes}", &votes.to_string())))
             .unwrap_or_default();
-        let author_bit = if author.is_empty() { String::new() } else { format!(" · {author}") };
+        let lang = node.language_label().unwrap_or_default();
+        let mut detail = Vec::new();
+        if !lang.is_empty() {
+            detail.push(lang);
+        }
+        if !author.is_empty() {
+            detail.push(author);
+        }
+        let detail = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", detail.join(" · "))
+        };
         out.push_str(&format!(
             "<li><a href=\"#\" data-slug=\"{}\">{}</a><span class=\"hint\">{}{}</span></li>",
             escape(&node.slug),
             escape(&node.title),
-            escape(&author_bit),
+            escape(&detail),
             escape(&votes)
         ));
     }
@@ -859,8 +871,14 @@ pub fn markdown_to_html(markdown: &str) -> String {
 
 /// One solution article's body.
 pub fn article_fragment(article: &crate::model::SolutionArticle) -> String {
+    let lang = article.language_label().unwrap_or_default();
+    let meta = if lang.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"meta\"><span class=\"badge\">{}</span></div>", escape(&lang))
+    };
     format!(
-        "<h2>{}</h2><div class=\"content md\">{}</div>",
+        "<h2>{}</h2>{meta}<div class=\"content md\">{}</div>",
         escape(&article.title),
         sanitize(&markdown_to_html(&article.content))
     )

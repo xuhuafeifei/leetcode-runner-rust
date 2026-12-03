@@ -329,6 +329,26 @@ pub struct SolutionNode {
     pub title: String,
     pub upvote_count: Option<i64>,
     pub author: Option<SolutionAuthor>,
+    #[serde(default)]
+    pub tags: Vec<SolutionTag>,
+    /// `.com` UGC articles use `topicTags` instead of `tags`.
+    #[serde(default)]
+    pub topic_tags: Vec<SolutionTag>,
+}
+
+impl SolutionNode {
+    pub fn language_label(&self) -> Option<String> {
+        language_from_tags(self.tags.iter().chain(self.topic_tags.iter()))
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SolutionTag {
+    pub name: Option<String>,
+    pub name_translated: Option<String>,
+    pub slug: Option<String>,
+    pub tag_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -350,6 +370,77 @@ pub struct SolutionArticle {
     pub slug: String,
     pub title: String,
     pub content: String,
+    #[serde(default)]
+    pub tags: Vec<SolutionTag>,
+    #[serde(default)]
+    pub topic_tags: Vec<SolutionTag>,
+}
+
+impl SolutionArticle {
+    pub fn language_label(&self) -> Option<String> {
+        language_from_tags(self.tags.iter().chain(self.topic_tags.iter()))
+            .or_else(|| language_from_markdown(&self.content))
+    }
+}
+
+fn language_from_tags<'a>(tags: impl Iterator<Item = &'a SolutionTag>) -> Option<String> {
+    let mut fallback = None;
+    for tag in tags {
+        let slug = tag.slug.as_deref().unwrap_or("").trim();
+        let name = tag
+            .name_translated
+            .as_deref()
+            .or(tag.name.as_deref())
+            .unwrap_or("")
+            .trim();
+        let tag_type = tag.tag_type.as_deref().unwrap_or("").to_ascii_uppercase();
+        if tag_type.contains("LANG") {
+            let label = if !name.is_empty() {
+                name.to_owned()
+            } else if let Some(lang) = crate::lang::by_slug(slug) {
+                lang.name.to_owned()
+            } else if !slug.is_empty() {
+                slug.to_owned()
+            } else {
+                continue;
+            };
+            return Some(label);
+        }
+        if fallback.is_none() {
+            if let Some(lang) = crate::lang::by_slug(slug).or_else(|| crate::lang::by_name(name)) {
+                fallback = Some(lang.name.to_owned());
+            }
+        }
+    }
+    fallback
+}
+
+fn language_from_markdown(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("```").or_else(|| trimmed.strip_prefix("~~~")) else {
+            continue;
+        };
+        let token = rest.split_whitespace().next().unwrap_or("").trim().trim_matches(|c| c == '{' || c == '}');
+        if token.is_empty() {
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        let slug = match lower.as_str() {
+            "py" | "python" => "python3",
+            "js" => "javascript",
+            "ts" => "typescript",
+            "c++" | "cxx" => "cpp",
+            "go" => "golang",
+            "cs" | "c#" => "csharp",
+            other => other,
+        };
+        if let Some(lang) = crate::lang::by_slug(slug).or_else(|| crate::lang::by_name(token)) {
+            return Some(lang.name.to_owned());
+        }
+        return Some(token.to_owned());
+    }
+    None
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

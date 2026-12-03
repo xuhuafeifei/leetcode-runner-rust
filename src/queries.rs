@@ -224,6 +224,12 @@ query questionTopicsList($questionSlug: String!, $skip: Int, $first: Int) {
       node {
         slug
         title
+        tags {
+          name
+          nameTranslated
+          slug
+          tagType
+        }
       }
     }
   }
@@ -236,6 +242,12 @@ query discussTopic($slug: String) {
     slug
     title
     content
+    tags {
+      name
+      nameTranslated
+      slug
+      tagType
+    }
   }
 }
 "#;
@@ -248,6 +260,10 @@ query questionTopicsList($questionSlug: String!, $skip: Int, $first: Int) {
       node {
         slug
         title
+        topicTags {
+          name
+          slug
+        }
       }
     }
   }
@@ -260,6 +276,10 @@ query discussTopic($slug: String) {
     slug
     title
     content
+    topicTags {
+      name
+      slug
+    }
   }
 }
 "#;

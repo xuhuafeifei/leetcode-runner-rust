@@ -16,7 +16,8 @@ mod render;
 
 use openidea_plugin::host::{self, storage};
 use openidea_plugin::views::{Body, Button, View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, Invocation, LogLevel, NotificationLevel, PickItem, Plugin, StatusItem, register_plugin};
+use openidea_plugin::language_features::{CodeLens, Document, LanguageFeatures};
+use openidea_plugin::{Error, Invocation, LogLevel, NotificationLevel, PickItem, Plugin, Range, StatusItem, register_plugin};
 
 use crate::api::Client;
 use crate::config::Config;
@@ -410,9 +411,15 @@ fn notify(level: NotificationLevel, body: &str) {
     host::notify(level, &i18n::tr("notify.title"), body);
 }
 
-/// Modal dialog for run/submit outcomes (success and failure).
-fn popup(body: &str) {
+/// Success: info toast + confirm. Failure: Error notification only (red ✕).
+/// `confirm` is always a green “?” dialog — never use it for judge/runtime errors.
+fn popup_ok(body: &str) {
+    notify(NotificationLevel::Info, body);
     let _ = host::confirm(&i18n::tr("notify.title"), body);
+}
+
+fn popup_err(body: &str) {
+    notify(NotificationLevel::Error, body);
 }
 
 fn statement_i18n() -> serde_json::Value {
@@ -1313,8 +1320,9 @@ impl Runner {
         store(&stmt_key(slug), &html);
 
         if !file_exists {
-            // Header + lc-start/end markers around the official starter (JetBrains port).
-            let header = render::file_header(&question, config.site, &lang_slug, zh, false);
+            // Title + full statement as comments, then lc-start/end around the starter
+            // (same as JetBrains `buildQuestionComment` — readable while coding).
+            let header = render::file_header(&question, config.site, &lang_slug, zh, true);
             let starter = render::default_code(&question, &lang_slug);
             let text = code::wrap(&header, &starter, lang::header_comment(&lang_slug));
             project.write_file(&relative, &text)?;
@@ -1388,14 +1396,12 @@ impl Runner {
         let html = render::result_fragment(&value, kind, Some(input.trim()));
         let line = judge::verdict(&value);
         host::log(LogLevel::Info, &format!("judge {kind:?} {slug}: {line}"));
-        let level = if judge::is_accepted(&value) {
-            NotificationLevel::Info
-        } else {
-            NotificationLevel::Warning
-        };
         let message = format!("{title} · {slug}: {line}");
-        notify(level, &message);
-        popup(&message);
+        if judge::is_accepted(&value) {
+            popup_ok(&message);
+        } else {
+            popup_err(&message);
+        }
         console_write(&render::console_report(&value, kind, &slug, Some(input.trim())));
         let _ = host::reveal_view(VIEW_CONSOLE);
         Ok(html)
@@ -1411,8 +1417,7 @@ impl Runner {
             }
             Err(error) => {
                 let message = error.to_string();
-                notify(NotificationLevel::Error, &message);
-                popup(&message);
+                popup_err(&message);
                 console_write(&format!("error: {message}\n\n"));
                 post_statement(serde_json::json!({ "tab": "problem", "error": escape(&message) }));
                 Err(error)
@@ -1443,20 +1448,17 @@ impl Runner {
                 }
                 let line = judge::verdict(&value);
                 let message = format!("{slug}: {line}");
-                let level = if judge::is_accepted(&value) {
-                    NotificationLevel::Info
+                if judge::is_accepted(&value) {
+                    popup_ok(&message);
                 } else {
-                    NotificationLevel::Warning
-                };
-                notify(level, &message);
-                popup(&message);
+                    popup_err(&message);
+                }
                 console_write(&render::console_report(&value, judge::Kind::Submit, &slug, None));
                 serde_json::json!({ "tab": "problem", "result": render::result_fragment(&value, judge::Kind::Submit, None) })
             }
             Err(error) => {
                 let message = error.to_string();
-                notify(NotificationLevel::Error, &message);
-                popup(&message);
+                popup_err(&message);
                 console_write(&format!("error: {message}\n\n"));
                 serde_json::json!({ "tab": "problem", "error": escape(&message) })
             }
@@ -2381,4 +2383,35 @@ impl Views for Runner {
     }
 }
 
-register_plugin!(Runner, views);
+impl LanguageFeatures for Runner {
+    /// Icon-only actions above the first line of `*.leetcode.*`.
+    /// Plugin code lenses have no SVG field — titles are logo glyphs (hover via IDE).
+    fn code_lenses(&mut self, doc: &Document) -> Vec<CodeLens> {
+        if !doc.path.contains(".leetcode.") {
+            return Vec::new();
+        }
+        let range = Range::default();
+        vec![
+            CodeLens {
+                range,
+                title: i18n::tr("lens.run"),
+                command: "run".into(),
+                argument: None,
+            },
+            CodeLens {
+                range,
+                title: i18n::tr("lens.submit"),
+                command: "submit".into(),
+                argument: None,
+            },
+            CodeLens {
+                range,
+                title: i18n::tr("lens.testcase"),
+                command: "testcase".into(),
+                argument: None,
+            },
+        ]
+    }
+}
+
+register_plugin!(Runner, views, language_features);
