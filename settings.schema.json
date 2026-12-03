@@ -1,0 +1,21 @@
+{
+  "properties": {
+    "site": {
+      "type": "string",
+      "title": "Site",
+      "enum": ["leetcode.cn", "leetcode.com"],
+      "default": "leetcode.cn"
+    },
+    "lang": {
+      "type": "string",
+      "title": "Default language",
+      "enum": ["python3", "cpp", "java", "golang", "rust", "javascript", "typescript", "csharp", "kotlin", "c"],
+      "default": "python3"
+    },
+    "dir": {
+      "type": "string",
+      "title": "Solution folder",
+      "default": ".leetcode"
+    }
+  }
+}

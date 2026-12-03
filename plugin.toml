@@ -1,0 +1,146 @@
+id = "fgbg.leetcode-runner"
+name = "LeetCode Runner"
+version = "0.1.0"
+description = "Solve LeetCode problems in the IDE: fetch the statement, write code, run and submit against the official judge."
+authors = ["fgbg"]
+license = "Apache-2.0"
+categories = ["tools"]
+icon = "icon.svg"
+engines.openidea = "^1.11"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*"]
+
+[capabilities]
+required = ["project.read", "project.write", "editor.read", "storage", "secrets", "clipboard.read", "net:leetcode.cn"]
+optional = [
+  "net:leetcode.com",
+  "net:*.leetcode.com",
+  "net:*.leetcode.cn",
+  "net:assets.leetcode.cn",
+  "net:assets.leetcode-cn.com",
+  "net:pic.leetcode-cn.com",
+  "net:myip.ipip.net",
+]
+
+[[contributes.commands]]
+id = "run"
+title = "LeetCode Runner: Run Solution"
+category = "LeetCode Runner"
+icon = "run"
+
+[[contributes.commands]]
+id = "submit"
+title = "LeetCode Runner: Submit Solution"
+category = "LeetCode Runner"
+icon = "upload"
+
+[[contributes.commands]]
+id = "testcase"
+title = "LeetCode Runner: Edit Testcase"
+category = "LeetCode Runner"
+icon = "file-code"
+
+[[contributes.commands]]
+id = "show-list"
+title = "LeetCode Runner: Show Problem List"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "pick-language"
+title = "LeetCode Runner: Choose Language"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "pick-content"
+title = "LeetCode Runner: Choose Statement Language"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "pick-site"
+title = "LeetCode Runner: Choose Site"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "list"
+title = "LeetCode Runner: Refresh Problem List"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "search"
+title = "LeetCode Runner: Search Problems"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "open"
+title = "LeetCode Runner: Open Problem"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "login"
+title = "LeetCode Runner: Sign In"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "sign-in-clipboard"
+title = "LeetCode Runner: Sign In from Clipboard"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "sign-out"
+title = "LeetCode Runner: Sign Out"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "account"
+title = "LeetCode Runner: Account Status"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
+id = "today"
+title = "LeetCode Runner: Daily Challenge"
+category = "LeetCode Runner"
+icon = "icons/daily.svg"
+
+# Registers the filled flame SVG for the toolbar (solved state). Same action as `today`.
+[[contributes.commands]]
+id = "today-done"
+title = "LeetCode Runner: Daily Challenge"
+category = "LeetCode Runner"
+icon = "icons/flame.svg"
+
+[[contributes.customEditors]]
+id = "statement"
+title = "LeetCode Statement"
+patterns = ["*.leetcode.cpp", "*.leetcode.py", "*.leetcode.java", "*.leetcode.rs", "*.leetcode.go", "*.leetcode.ts", "*.leetcode.js", "*.leetcode.kt", "*.leetcode.swift", "*.leetcode.c"]
+priority = "default"
+layout = "split"
+web = "web/statement.html"
+
+[[contributes.views]]
+id = "console"
+title = "LeetCode Console"
+icon = "console"
+location = "bottom"
+
+[[contributes.views]]
+id = "account"
+title = "LeetCode Runner"
+icon = "icon.svg"
+location = "right"
+
+[[contributes.menus]]
+menu = "editor.title"
+command = "run"
+
+[[contributes.menus]]
+menu = "editor.title"
+command = "submit"
+
+[[contributes.menus]]
+menu = "editor.title"
+command = "testcase"
+
+[[contributes.secrets]]
+name = "leetcode-cookie"
+label = "LeetCode Cookie"
+description = "The whole Cookie header copied from a signed-in leetcode.cn / leetcode.com request (contains LEETCODE_SESSION). Kept in the system keychain; the plugin never reads it back."

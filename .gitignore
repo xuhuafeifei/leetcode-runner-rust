@@ -1,0 +1,7 @@
+/target/
+/.leetcode/
+/.openidea/
+*.key
+*.oiplugin
+*.sanitized
+.DS_Store

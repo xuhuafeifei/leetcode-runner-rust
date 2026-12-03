@@ -1,0 +1,427 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1f2328;
+    --muted: #57606a;
+    --bg: #ffffff;
+    --line: #d0d7de;
+    --accent: #0b62c4;
+    --ok: #1a9f5a;
+    --bad: #e04949;
+    --warn: #d99100;
+    --chip: #0000000d;
+    --code: #0000000a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e6edf3;
+      --muted: #8b949e;
+      --bg: #1c1f24;
+      --line: #30363d;
+      --accent: #6cb6ff;
+      --chip: #ffffff14;
+      --code: #ffffff14;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0;
+    font: 14px/1.65 -apple-system, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    color: var(--fg); background: var(--bg); word-break: break-word;
+  }
+  .tabs {
+    display: flex; gap: 2px; padding: 8px 12px 0;
+    border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 2;
+  }
+  .tabs button {
+    font: inherit; font-size: 12.5px; font-weight: 600; letter-spacing: .01em;
+    padding: 7px 12px; border: none; border-bottom: 2px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+  }
+  .tabs button.active { color: var(--fg); border-bottom-color: var(--accent); }
+  .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  main { padding: 14px 16px 40px; }
+  h1 { font-size: 18px; margin: 0 0 12px; line-height: 1.35; letter-spacing: -.01em; }
+  h2 { font-size: 16px; margin: 0 0 12px; line-height: 1.35; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 14px; font-size: 12px; }
+  .badge, .tag { padding: 2px 8px; border-radius: 999px; background: var(--chip); }
+  .easy { color: var(--ok); } .medium { color: var(--warn); } .hard { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 6px 0; }
+
+  /* Problem statement + Markdown articles */
+  .content img { max-width: 100%; height: auto; border-radius: 6px; }
+  .content img.broken { display: none; }
+  .content pre, pre.code, .case pre, .result pre {
+    padding: 10px 12px; border-radius: 8px; overflow-x: auto;
+    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code); margin: 0; white-space: pre-wrap;
+  }
+  .code-block {
+    position: relative; margin: 8px 0 12px;
+  }
+  .code-block > pre { margin: 0; }
+  .copy-btn {
+    position: absolute; top: 6px; right: 6px; z-index: 1;
+    font: 11px/1.2 -apple-system, "PingFang SC", sans-serif; font-weight: 650;
+    padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--muted);
+    cursor: pointer; opacity: 0; transition: opacity .12s ease;
+  }
+  .code-block:hover .copy-btn, .copy-btn:focus-visible { opacity: 1; }
+  .copy-btn.copied { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+  .content code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px; padding: .1em .35em; border-radius: 4px; background: var(--code);
+  }
+  .content pre code { padding: 0; background: transparent; font-size: inherit; }
+  .content p { margin: 0 0 10px; }
+  .content ul, .content ol { margin: 0 0 10px; padding-left: 22px; }
+  .content li + li { margin-top: 4px; }
+  .content h1, .content h2, .content h3, .content h4 {
+    margin: 18px 0 8px; line-height: 1.35; font-weight: 650;
+  }
+  .content h1 { font-size: 17px; }
+  .content h2 { font-size: 15.5px; }
+  .content h3 { font-size: 14.5px; }
+  .content h4 { font-size: 13.5px; color: var(--muted); }
+  .content blockquote {
+    margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--accent);
+    color: var(--muted); background: color-mix(in srgb, var(--chip) 70%, transparent);
+  }
+  .content hr { border: none; border-top: 1px solid var(--line); margin: 16px 0; }
+  .content table {
+    border-collapse: collapse; width: 100%; margin: 10px 0 14px; font-size: 13px;
+    display: block; overflow-x: auto;
+  }
+  .content th, .content td {
+    border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top;
+  }
+  .content th { background: var(--chip); font-weight: 650; }
+  .content .math, code.math {
+    font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-style: italic; font-size: 12.5px; padding: .05em .3em;
+    border-radius: 4px; background: color-mix(in srgb, var(--accent) 8%, var(--code));
+    color: var(--fg);
+  }
+  .content .math-block {
+    display: block; margin: 12px 0; padding: 10px 12px; border-radius: 8px;
+    font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-style: italic; font-size: 13px; line-height: 1.55;
+    background: var(--code); overflow-x: auto; white-space: pre-wrap;
+  }
+
+  ul.solutions { list-style: none; padding: 0; margin: 0; }
+  ul.solutions li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  ul.solutions li a { display: block; font-weight: 600; }
+  ul.solutions li a.ok { color: var(--ok); }
+  ul.solutions li a.bad { color: var(--bad); }
+  ul.solutions .hint { display: block; margin-top: 2px; }
+  #back-solutions, #back-history {
+    font: inherit; font-size: 12.5px; margin: 0 0 12px; padding: 4px 10px;
+    border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer;
+  }
+  .actions {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--line);
+  }
+  .action {
+    font: inherit; font-size: 12.5px; font-weight: 600; margin: 0; padding: 6px 12px;
+    border: 1px solid var(--accent); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer;
+  }
+  .action:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .action:disabled { opacity: .55; cursor: default; }
+  .action.primary {
+    background: var(--accent); color: #fff; border-color: var(--accent);
+  }
+  .action.primary:hover { filter: brightness(1.05); }
+  .result {
+    margin-top: 16px; padding: 12px 14px; border-radius: 10px;
+    border: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 92%, var(--chip));
+  }
+  .result.ok { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+  .result.bad { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+  .result.pending { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+  .result b { font-size: 14px; }
+  .result .facts { margin-left: 8px; color: var(--muted); font-size: 12.5px; }
+  .case { margin-top: 10px; }
+  .case-label { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .loading {
+    display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px;
+  }
+  .loading::before {
+    content: ""; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid var(--line); border-top-color: var(--accent);
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div class="tabs" role="tablist">
+    <button id="tab-problem" class="active" role="tab" aria-selected="true">Problem</button>
+    <button id="tab-solutions" role="tab" aria-selected="false">Solutions</button>
+    <button id="tab-history" role="tab" aria-selected="false">History</button>
+  </div>
+  <main>
+    <section id="panel-problem" role="tabpanel">
+      <h1 id="title"><span class="loading" id="title-loading">Loading…</span></h1>
+      <div class="actions" id="actions">
+        <button type="button" class="action primary" data-action="run" id="btn-run">Run</button>
+        <button type="button" class="action" data-action="submit" id="btn-submit">Submit</button>
+        <button type="button" class="action" data-action="testcase" id="btn-testcase">Testcase</button>
+      </div>
+      <div id="content"><p class="hint" id="waiting">Waiting for the statement.</p></div>
+      <div id="result"></div>
+    </section>
+    <section id="panel-solutions" role="tabpanel" hidden>
+      <button id="back-solutions" hidden>← Solutions</button>
+      <div id="solutions"><p class="hint loading" id="solutions-hint">…</p></div>
+    </section>
+    <section id="panel-history" role="tabpanel" hidden>
+      <button id="back-history" hidden>← History</button>
+      <div id="history"><p class="hint loading" id="history-hint">…</p></div>
+    </section>
+  </main>
+<script>
+  const api = window.openidea;
+  const el = (id) => document.getElementById(id);
+  let tab = 'problem';
+  let i18n = {};
+
+  function t(key, fallback) {
+    return i18n[key] || fallback || key;
+  }
+
+  function applyI18n() {
+    el('tab-problem').textContent = t('tab.problem', 'Problem');
+    el('tab-solutions').textContent = t('tab.solutions', 'Solutions');
+    el('tab-history').textContent = t('tab.history', 'History');
+    el('back-solutions').textContent = t('solutions.back', '← Solutions');
+    el('back-history').textContent = t('history.back', '← History');
+    el('btn-run').textContent = t('action.run', 'Run');
+    el('btn-submit').textContent = t('action.submit', 'Submit');
+    el('btn-testcase').textContent = t('action.testcase', 'Testcase');
+    const loading = el('title-loading');
+    if (loading) loading.textContent = t('statement.loading', 'Loading…');
+    const waiting = el('waiting');
+    if (waiting) waiting.textContent = t('statement.waiting', 'Waiting for the statement.');
+  }
+
+  function setBusy(busy) {
+    ['btn-run', 'btn-submit', 'btn-testcase'].forEach((id) => {
+      const button = el(id);
+      if (button) button.disabled = !!busy;
+    });
+  }
+
+  function showWorking() {
+    setBusy(true);
+    el('result').innerHTML = '<div class="result pending"><span class="loading">' +
+      t('statement.loading', 'Loading…') + '</span></div>';
+    el('result').scrollIntoView({ block: 'nearest' });
+  }
+
+  function show(next) {
+    tab = next;
+    ['problem', 'solutions', 'history'].forEach((name) => {
+      const button = el('tab-' + name);
+      const panel = el('panel-' + name);
+      const on = name === next;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+      panel.hidden = !on;
+    });
+  }
+
+  function setLoading(target) {
+    if (target === 'problem') {
+      el('title').innerHTML = '<span class="loading">' + t('statement.loading', 'Loading…') + '</span>';
+    } else if (target === 'solutions') {
+      el('solutions').innerHTML = '<p class="hint loading">' + t('statement.loading', 'Loading…') + '</p>';
+    } else if (target === 'history') {
+      el('history').innerHTML = '<p class="hint loading">' + t('statement.loading', 'Loading…') + '</p>';
+    }
+  }
+
+  function copyLabel(done) {
+    return done ? t('action.copied', 'Copied') : t('action.copy', 'Copy');
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise((resolve, reject) => {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      document.body.appendChild(area);
+      area.select();
+      try {
+        if (!document.execCommand('copy')) throw new Error('copy failed');
+        resolve();
+      } catch (error) {
+        reject(error);
+      } finally {
+        document.body.removeChild(area);
+      }
+    });
+  }
+
+  function enhanceImages(root) {
+    if (!root) return;
+    root.querySelectorAll('img').forEach((img) => {
+      img.loading = 'eager';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => { img.classList.add('broken'); }, { once: true });
+    });
+  }
+
+  function enhanceCodeBlocks(root) {
+    if (!root) return;
+    root.querySelectorAll('pre').forEach((pre) => {
+      if (pre.closest('.code-block')) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'code-block';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'copy-btn';
+      button.textContent = copyLabel(false);
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        copyText(pre.innerText || pre.textContent || '').then(() => {
+          button.textContent = copyLabel(true);
+          button.classList.add('copied');
+          setTimeout(() => {
+            button.textContent = copyLabel(false);
+            button.classList.remove('copied');
+          }, 1200);
+        }).catch(() => {});
+      });
+      pre.parentNode.insertBefore(wrap, pre);
+      wrap.appendChild(pre);
+      wrap.appendChild(button);
+    });
+  }
+
+  function render(text) {
+    let payload;
+    try { payload = JSON.parse(text); } catch (e) { payload = { html: text }; }
+    if (payload.i18n) {
+      i18n = Object.assign(i18n, payload.i18n);
+      applyI18n();
+    }
+    if (payload.tab === 'solutions') {
+      el('solutions').innerHTML = payload.html || '';
+      el('back-solutions').hidden = !payload.article;
+      enhanceCodeBlocks(el('solutions'));
+      enhanceImages(el('solutions'));
+      show('solutions');
+      return;
+    }
+    if (payload.tab === 'history') {
+      el('history').innerHTML = payload.html || '';
+      el('back-history').hidden = !payload.detail;
+      enhanceCodeBlocks(el('history'));
+      enhanceImages(el('history'));
+      show('history');
+      return;
+    }
+    if (payload.title !== undefined) el('title').textContent = payload.title || t('statement.noFile', '');
+    if (payload.html !== undefined) {
+      el('content').innerHTML = payload.html;
+      enhanceCodeBlocks(el('content'));
+      enhanceImages(el('content'));
+    }
+    if (payload.result !== undefined) {
+      setBusy(false);
+      el('result').innerHTML = payload.result;
+      enhanceCodeBlocks(el('result'));
+      el('result').scrollIntoView({ block: 'nearest' });
+    }
+    if (payload.error !== undefined) {
+      setBusy(false);
+      el('result').innerHTML = '<div class="result bad"><b>' + payload.error + '</b></div>';
+      el('result').scrollIntoView({ block: 'nearest' });
+    }
+    if (payload.tab === 'problem' || payload.title !== undefined || payload.html !== undefined) {
+      show('problem');
+    }
+  }
+
+  function send(kind) {
+    if (api && api.postMessage) api.postMessage(kind);
+  }
+
+  if (api && api.onMessage) {
+    api.onMessage(render);
+    applyI18n();
+    el('tab-problem').onclick = () => { show('problem'); send('statement'); };
+    el('tab-solutions').onclick = () => { show('solutions'); setLoading('solutions'); send('solutions'); };
+    el('tab-history').onclick = () => { show('history'); setLoading('history'); send('history'); };
+    el('back-solutions').onclick = () => { el('back-solutions').hidden = true; setLoading('solutions'); send('solutions'); };
+    el('back-history').onclick = () => { el('back-history').hidden = true; setLoading('history'); send('history'); };
+    document.addEventListener('click', (event) => {
+      const action = event.target.closest('[data-action]');
+      if (action) {
+        const kind = action.getAttribute('data-action');
+        if (kind === 'run' || kind === 'submit') {
+          event.preventDefault();
+          showWorking();
+          send(kind);
+          return;
+        }
+        if (kind === 'testcase') {
+          event.preventDefault();
+          send('testcase');
+          return;
+        }
+        if (kind === 'refresh-result') {
+          event.preventDefault();
+          el('result').innerHTML = '<div class="result pending"><span class="loading">' + t('statement.loading', 'Loading…') + '</span></div>';
+          send('refresh-result');
+          return;
+        }
+      }
+      const apply = event.target.closest('[data-apply]');
+      if (apply) {
+        event.preventDefault();
+        send('apply:' + apply.getAttribute('data-apply'));
+        return;
+      }
+      const article = event.target.closest('a[data-slug]');
+      if (article) {
+        event.preventDefault();
+        setLoading('solutions');
+        send('solution:' + article.getAttribute('data-slug'));
+        return;
+      }
+      const submission = event.target.closest('a[data-submission]');
+      if (submission) {
+        event.preventDefault();
+        setLoading('history');
+        send('submission:' + submission.getAttribute('data-submission'));
+        return;
+      }
+      const external = event.target.closest('a[data-open]');
+      if (external) {
+        event.preventDefault();
+        send('open:' + external.getAttribute('data-open'));
+      }
+    });
+    send('statement');
+  } else {
+    el('content').innerHTML = '<p class="hint">No IDE bridge in this frame.</p>';
+  }
+</script>
+</body>
+</html>
