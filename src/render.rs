@@ -669,6 +669,16 @@ mod tests {
     }
 
     #[test]
+    fn markdown_simplifies_latex_text_commands() {
+        let html = markdown_to_html("答案至多为 \\texttt{H} 的个数。由于 \\texttt{H.H}，以及 \\textit{hamsters}。");
+        assert!(html.contains("<code>H</code>"), "{html}");
+        assert!(html.contains("<code>H.H</code>"), "{html}");
+        assert!(html.contains("<em>hamsters</em>"), "{html}");
+        assert!(!html.contains("\\texttt"), "{html}");
+        assert!(!html.contains("\\textit"), "{html}");
+    }
+
+    #[test]
     fn html_articles_are_not_reparsed_as_markdown() {
         let html = markdown_to_html("<p>already <b>html</b></p>");
         assert_eq!(html, "<p>already <b>html</b></p>");
@@ -686,7 +696,7 @@ pub fn solutions_fragment(list: &crate::model::SolutionList) -> String {
         let author = node
             .author
             .as_ref()
-            .and_then(|author| author.profile.as_ref().and_then(|profile| profile.real_name.clone()).or_else(|| author.username.clone()))
+            .and_then(|author| author.display_name())
             .unwrap_or_default();
         let votes = node
             .upvote_count
@@ -784,6 +794,89 @@ pub fn history_detail_fragment(detail: &crate::model::SubmissionDetail, id: &str
     out
 }
 
+/// Turns common text-mode LaTeX (`\texttt{…}`, `\textit{…}`, …) into Markdown
+/// so solution write-ups don't show raw commands. Skips fenced / inline code.
+fn simplify_latex_text(markdown: &str) -> String {
+    const CMDS: &[(&str, &str, &str)] = &[
+        ("\\texttt{", "`", "`"),
+        ("\\textit{", "*", "*"),
+        ("\\emph{", "*", "*"),
+        ("\\textbf{", "**", "**"),
+        ("\\textrm{", "", ""),
+        ("\\textsf{", "", ""),
+        ("\\text{", "", ""),
+    ];
+    let bytes = markdown.as_bytes();
+    let mut out = String::with_capacity(markdown.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let mut ticks = 0;
+            while i + ticks < bytes.len() && bytes[i + ticks] == b'`' {
+                ticks += 1;
+            }
+            if ticks >= 3 {
+                let fence = &markdown[i..i + ticks];
+                out.push_str(fence);
+                i += ticks;
+                if let Some(end) = markdown[i..].find(fence) {
+                    out.push_str(&markdown[i..i + end + ticks]);
+                    i += end + ticks;
+                }
+                continue;
+            }
+            if ticks == 1 {
+                out.push('`');
+                i += 1;
+                if let Some(end) = markdown[i..].find('`') {
+                    out.push_str(&markdown[i..=i + end]);
+                    i += end + 1;
+                }
+                continue;
+            }
+        }
+        let mut replaced = false;
+        for &(cmd, open, close) in CMDS {
+            if markdown[i..].starts_with(cmd) {
+                let start = i + cmd.len();
+                if let Some(inner) = braced_group(&markdown[start..]) {
+                    out.push_str(open);
+                    out.push_str(&simplify_latex_text(inner));
+                    out.push_str(close);
+                    i = start + inner.len() + 1;
+                    replaced = true;
+                    break;
+                }
+            }
+        }
+        if replaced {
+            continue;
+        }
+        let ch = markdown[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Content of a `{…}` group starting at `text` (the first char after `{`).
+fn braced_group(text: &str) -> Option<&str> {
+    let mut depth = 1usize;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&text[..idx]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Turns LeetCode-style `$…$` / `$$…$$` into HTML spans before Markdown runs.
 /// Code fences and `` `inline` `` are left alone.
 fn protect_math(markdown: &str) -> String {
@@ -857,7 +950,7 @@ pub fn markdown_to_html(markdown: &str) -> String {
         return markdown.to_owned();
     }
     use pulldown_cmark::{Options, Parser, html};
-    let prepared = protect_math(markdown);
+    let prepared = protect_math(&simplify_latex_text(markdown));
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
@@ -872,10 +965,18 @@ pub fn markdown_to_html(markdown: &str) -> String {
 /// One solution article's body.
 pub fn article_fragment(article: &crate::model::SolutionArticle) -> String {
     let lang = article.language_label().unwrap_or_default();
-    let meta = if lang.is_empty() {
+    let author = article.author_name().unwrap_or_default();
+    let mut badges = Vec::new();
+    if !lang.is_empty() {
+        badges.push(format!("<span class=\"badge\">{}</span>", escape(&lang)));
+    }
+    if !author.is_empty() {
+        badges.push(format!("<span class=\"hint\">{}</span>", escape(&author)));
+    }
+    let meta = if badges.is_empty() {
         String::new()
     } else {
-        format!("<div class=\"meta\"><span class=\"badge\">{}</span></div>", escape(&lang))
+        format!("<div class=\"meta\">{}</div>", badges.join(""))
     };
     format!(
         "<h2>{}</h2>{meta}<div class=\"content md\">{}</div>",

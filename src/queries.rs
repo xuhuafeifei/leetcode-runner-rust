@@ -224,6 +224,13 @@ query questionTopicsList($questionSlug: String!, $skip: Int, $first: Int) {
       node {
         slug
         title
+        upvoteCount
+        author {
+          username
+          profile {
+            realName
+          }
+        }
         tags {
           name
           nameTranslated
@@ -242,6 +249,12 @@ query discussTopic($slug: String) {
     slug
     title
     content
+    author {
+      username
+      profile {
+        realName
+      }
+    }
     tags {
       name
       nameTranslated
@@ -260,6 +273,13 @@ query questionTopicsList($questionSlug: String!, $skip: Int, $first: Int) {
       node {
         slug
         title
+        upvoteCount
+        author {
+          username
+          profile {
+            realName
+          }
+        }
         topicTags {
           name
           slug
@@ -276,6 +296,12 @@ query discussTopic($slug: String) {
     slug
     title
     content
+    author {
+      username
+      profile {
+        realName
+      }
+    }
     topicTags {
       name
       slug

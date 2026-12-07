@@ -370,16 +370,31 @@ pub struct SolutionArticle {
     pub slug: String,
     pub title: String,
     pub content: String,
+    pub author: Option<SolutionAuthor>,
     #[serde(default)]
     pub tags: Vec<SolutionTag>,
     #[serde(default)]
     pub topic_tags: Vec<SolutionTag>,
 }
 
+impl SolutionAuthor {
+    pub fn display_name(&self) -> Option<String> {
+        self.profile
+            .as_ref()
+            .and_then(|profile| profile.real_name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| self.username.clone().filter(|name| !name.trim().is_empty()))
+    }
+}
+
 impl SolutionArticle {
     pub fn language_label(&self) -> Option<String> {
         language_from_tags(self.tags.iter().chain(self.topic_tags.iter()))
             .or_else(|| language_from_markdown(&self.content))
+    }
+
+    pub fn author_name(&self) -> Option<String> {
+        self.author.as_ref().and_then(SolutionAuthor::display_name)
     }
 }
 

@@ -2,7 +2,9 @@
 
 Solve LeetCode problems inside [OpenIDEA](https://github.com/l0ng-ai/openidea): open statements, write code, run and submit against the official judge.
 
-Plugin id: `fgbg.leetcode-runner`
+Plugin id: `fgbg.leetcode-runner` · Author: 飞哥不鸽
+
+![LeetCode Runner in OpenIDEA — solution editor, statement, and problem list](img/screenshot.png)
 
 ## Install
 
