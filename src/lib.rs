@@ -16,8 +16,7 @@ mod render;
 
 use openidea_plugin::host::{self, storage};
 use openidea_plugin::views::{Body, Button, View, ViewEvent, Viewport, Views};
-use openidea_plugin::language_features::{CodeLens, Document, LanguageFeatures};
-use openidea_plugin::{Error, Invocation, LogLevel, NotificationLevel, PickItem, Plugin, Range, StatusItem, register_plugin};
+use openidea_plugin::{Error, Invocation, LogLevel, NotificationLevel, PickItem, Plugin, StatusItem, register_plugin};
 
 use crate::api::Client;
 use crate::config::Config;
@@ -1546,13 +1545,14 @@ impl Runner {
         let html = match result {
             Ok(html) => html,
             Err(error) => {
-                // LeetCode CN no longer exposes a per-question solution list,
-                // so offer the site instead of dead-ending.
+                // Show the real failure (Cloudflare, GraphQL, decode, …). The old
+                // "site has no solutions API" copy hid every error behind one lie.
                 host::log(LogLevel::Warn, &format!("solutions {slug}: {error}"));
                 let url = format!("{}/problems/{slug}/solutions/", config.site.base());
                 format!(
-                    "<p class=\"hint\">{}</p><p><a href=\"#\" data-open=\"{}\">{}</a></p>",
-                    escape(&i18n::tr("solutions.unavailable")),
+                    "<p class=\"hint\">{}</p><p class=\"hint\">{}</p><p><a href=\"#\" data-open=\"{}\">{}</a></p>",
+                    escape(&error.to_string()),
+                    escape(&i18n::tr("solutions.openInBrowserHint")),
                     escape(&url),
                     escape(&i18n::tr("problem.openInBrowser"))
                 )
@@ -2383,35 +2383,4 @@ impl Views for Runner {
     }
 }
 
-impl LanguageFeatures for Runner {
-    /// Icon-only actions above the first line of `*.leetcode.*`.
-    /// Plugin code lenses have no SVG field — titles are logo glyphs (hover via IDE).
-    fn code_lenses(&mut self, doc: &Document) -> Vec<CodeLens> {
-        if !doc.path.contains(".leetcode.") {
-            return Vec::new();
-        }
-        let range = Range::default();
-        vec![
-            CodeLens {
-                range,
-                title: i18n::tr("lens.run"),
-                command: "run".into(),
-                argument: None,
-            },
-            CodeLens {
-                range,
-                title: i18n::tr("lens.submit"),
-                command: "submit".into(),
-                argument: None,
-            },
-            CodeLens {
-                range,
-                title: i18n::tr("lens.testcase"),
-                command: "testcase".into(),
-                argument: None,
-            },
-        ]
-    }
-}
-
-register_plugin!(Runner, views, language_features);
+register_plugin!(Runner, views);

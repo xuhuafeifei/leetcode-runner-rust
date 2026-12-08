@@ -4,6 +4,8 @@ Solve LeetCode problems inside [OpenIDEA](https://github.com/l0ng-ai/openidea): 
 
 Plugin id: `fgbg.leetcode-runner` · Author: 飞哥不鸽
 
+Requires **OpenIDEA 0.1.58+** (plugin API `^1.21`) for the coding-side SVG toolbar (`customEditor.toolbar`). Dragging the statement / editor split needs a build that includes the resizable custom-editor panes (merged after 0.1.58; use **0.1.59-nightly** or newer until the next stable).
+
 ![LeetCode Runner in OpenIDEA — solution editor, statement, and problem list](img/screenshot.png)
 
 ## Install

@@ -1,12 +1,12 @@
 id = "fgbg.leetcode-runner"
 name = "LeetCode Runner"
-version = "0.1.2"
+version = "0.1.3"
 description = "Solve LeetCode problems in the IDE: fetch the statement, write code, run and submit against the official judge."
 authors = ["飞哥不鸽"]
 license = "Apache-2.0"
 categories = ["tools"]
 icon = "icon.svg"
-engines.openidea = "^1.14"
+engines.openidea = "^1.21"
 wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
 
@@ -21,11 +21,6 @@ optional = [
   "net:pic.leetcode-cn.com",
   "net:myip.ipip.net",
 ]
-
-# Coding-side LC tools until OpenIDEA ships customEditors.toolbar.
-[[contributes.providers]]
-kinds = ["code-lenses"]
-languages = ["*"]
 
 [[contributes.commands]]
 id = "run"
@@ -120,6 +115,22 @@ patterns = ["*.leetcode.cpp", "*.leetcode.py", "*.leetcode.java", "*.leetcode.rs
 priority = "default"
 layout = "split"
 web = "web/statement.html"
+
+# SVG actions above the coding half (OpenIDEA API 1.21+).
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "statement"
+command = "run"
+
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "statement"
+command = "submit"
+
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "statement"
+command = "testcase"
 
 [[contributes.views]]
 id = "console"
