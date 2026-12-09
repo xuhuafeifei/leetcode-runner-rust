@@ -41,6 +41,11 @@ category = "LeetCode Runner"
 icon = "icons/testcase.svg"
 
 [[contributes.commands]]
+id = "clear-console"
+title = "LeetCode Runner: Clear Console"
+category = "LeetCode Runner"
+
+[[contributes.commands]]
 id = "show-list"
 title = "LeetCode Runner: Show Problem List"
 category = "LeetCode Runner"
@@ -132,10 +137,24 @@ menu = "customEditor.toolbar"
 view = "statement"
 command = "testcase"
 
+# Match JetBrains leetcode-runner: Ctrl+Alt+9 run, Ctrl+Alt+0 submit.
+# On OpenIDEA's macOS IDEA keymap, Ctrl+Alt+0 is already view.resetZoom, so
+# plugin bindings for that stroke are dropped (no shortcut in the tooltip).
+# Use Ctrl+Alt+8 on Mac instead; Windows/Linux keep Ctrl+Alt+0.
+[[contributes.keymaps]]
+command = "run"
+key = "Ctrl+Alt+9"
+mac = "Ctrl+Alt+9"
+
+[[contributes.keymaps]]
+command = "submit"
+key = "Ctrl+Alt+0"
+mac = "Ctrl+Alt+8"
+
 [[contributes.views]]
 id = "console"
 title = "LeetCode Console"
-icon = "console"
+icon = "icon.svg"
 location = "bottom"
 
 [[contributes.views]]

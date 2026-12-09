@@ -410,8 +410,8 @@ fn notify(level: NotificationLevel, body: &str) {
     host::notify(level, &i18n::tr("notify.title"), body);
 }
 
-/// Success: info toast + confirm. Failure: Error notification only (red ✕).
-/// `confirm` is always a green “?” dialog — never use it for judge/runtime errors.
+/// Toast + blocking dialog (success and failure). Red ✕ when the IDE maps
+/// title `错误` / `Error` that way; otherwise green “?” until Plugin API alert lands.
 fn popup_ok(body: &str) {
     notify(NotificationLevel::Info, body);
     let _ = host::confirm(&i18n::tr("notify.title"), body);
@@ -419,6 +419,7 @@ fn popup_ok(body: &str) {
 
 fn popup_err(body: &str) {
     notify(NotificationLevel::Error, body);
+    let _ = host::confirm(&i18n::tr("notify.errorTitle"), body);
 }
 
 fn statement_i18n() -> serde_json::Value {
@@ -911,10 +912,53 @@ const ACCOUNT_JS: &str = r#"
 "#;
 
 const CONSOLE_CSS: &str = r#"
+html, body { height: 100%; }
 body { margin: 0; padding: 8px 12px; font: 12.5px/1.55 var(--openidea-font-mono, ui-monospace, Menlo, monospace);
-  color: var(--openidea-fg, #1f2328); background: transparent; }
+  color: var(--openidea-fg, #1f2328); background: transparent; min-height: 100%; }
 .hint { color: var(--openidea-fg-muted, #57606a); margin: 8px 0; }
 pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.ctx {
+  position: fixed; z-index: 20; min-width: 140px; padding: 4px 0; margin: 0;
+  list-style: none; border-radius: 6px;
+  background: var(--openidea-bg-elevated, #fff);
+  border: 1px solid var(--openidea-border, #d0d7de);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--openidea-fg, #000) 18%, transparent);
+}
+.ctx button {
+  display: block; width: 100%; border: 0; background: transparent; text-align: left;
+  padding: 6px 12px; font: inherit; color: inherit; cursor: pointer;
+}
+.ctx button:hover { background: color-mix(in srgb, var(--openidea-fg, #000) 8%, transparent); }
+"#;
+
+const CONSOLE_JS: &str = r#"
+(function () {
+  var api = window.openidea;
+  if (!api || !api.postMessage) return;
+  var menu = null;
+  function hide() {
+    if (menu) { menu.remove(); menu = null; }
+  }
+  document.addEventListener('click', hide);
+  document.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+    hide();
+    menu = document.createElement('div');
+    menu.className = 'ctx';
+    menu.style.left = event.clientX + 'px';
+    menu.style.top = event.clientY + 'px';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = document.body.getAttribute('data-clear') || 'Clear';
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      hide();
+      api.postMessage('clear');
+    });
+    menu.appendChild(btn);
+    document.body.appendChild(menu);
+  });
+})();
 "#;
 
 const ACCOUNT_CSS: &str = r#"
@@ -1392,16 +1436,40 @@ impl Runner {
             judge::Kind::Run => judge::run(&mut client, &slug, &question_id, &lang_slug, &code, &input, &task)?,
             judge::Kind::Submit => judge::submit(&mut client, &slug, &question_id, &lang_slug, &code, &task)?,
         };
-        let html = render::result_fragment(&value, kind, Some(input.trim()));
+        let local = render::LocalSource {
+            path: relative.as_str(),
+            line_offset: code::typed_code_line_offset(&file_text),
+            core_lines: code::typed_code_line_count(&file_text),
+        };
+        let html = render::result_fragment_with(&value, kind, Some(input.trim()), Some(local));
         let line = judge::verdict(&value);
         host::log(LogLevel::Info, &format!("judge {kind:?} {slug}: {line}"));
-        let message = format!("{title} · {slug}: {line}");
-        if judge::is_accepted(&value) {
-            popup_ok(&message);
-        } else {
-            popup_err(&message);
+        let mut detail = format!("{title} · {slug}: {line}");
+        if let Some(error) = render::judge_error_summary(&value, Some(local)) {
+            detail.push_str("\n\n");
+            detail.push_str(&error);
         }
-        console_write(&render::console_report(&value, kind, &slug, Some(input.trim())));
+        if judge::is_accepted(&value) {
+            popup_ok(&detail);
+        } else {
+            let key = if judge::status_code(&value) == Some(11) {
+                "judge.wrongAnswer"
+            } else if judge::status_code(&value) == Some(15) {
+                "judge.runtimeError"
+            } else if judge::status_code(&value) == Some(20) {
+                "judge.compileError"
+            } else {
+                "judge.notPassed"
+            };
+            popup_err(&i18n::tr_with(key, &[("detail", detail)]));
+        }
+        console_write(&render::console_report_with(
+            &value,
+            kind,
+            &slug,
+            Some(input.trim()),
+            Some(local),
+        ));
         let _ = host::reveal_view(VIEW_CONSOLE);
         Ok(html)
     }
@@ -1446,11 +1514,16 @@ impl Runner {
                     let _ = judge::take_pending(&slug);
                 }
                 let line = judge::verdict(&value);
-                let message = format!("{slug}: {line}");
+                let detail = format!("{slug}: {line}");
                 if judge::is_accepted(&value) {
-                    popup_ok(&message);
+                    popup_ok(&detail);
                 } else {
-                    popup_err(&message);
+                    let key = if judge::status_code(&value) == Some(11) {
+                        "judge.wrongAnswer"
+                    } else {
+                        "judge.notPassed"
+                    };
+                    popup_err(&i18n::tr_with(key, &[("detail", detail)]));
                 }
                 console_write(&render::console_report(&value, judge::Kind::Submit, &slug, None));
                 serde_json::json!({ "tab": "problem", "result": render::result_fragment(&value, judge::Kind::Submit, None) })
@@ -2032,6 +2105,11 @@ impl Plugin for Runner {
                 Ok(None)
             }
             "testcase" => self.open_testcase(ctx),
+            "clear-console" => {
+                let _ = storage::delete(KEY_CONSOLE);
+                host::refresh_view(VIEW_CONSOLE);
+                Ok(Some(i18n::tr("action.clearConsole")))
+            }
             "show-list" => {
                 host::reveal_view(VIEW_ACCOUNT)?;
                 Ok(None)
@@ -2134,20 +2212,17 @@ impl Views for Runner {
             }
             VIEW_CONSOLE => {
                 let text = get(KEY_CONSOLE).unwrap_or_default();
-                let body = if text.is_empty() {
-                    Body::Html(format!(
-                        "<!doctype html><html><head><meta charset=\"utf-8\"><style>{}</style></head>\
-                         <body><p class=\"hint\">{}</p></body></html>",
-                        CONSOLE_CSS,
-                        escape(&i18n::tr("console.empty"))
-                    ))
+                let clear = escape(&i18n::tr("action.clearConsole"));
+                let inner = if text.is_empty() {
+                    format!("<p class=\"hint\">{}</p>", escape(&i18n::tr("console.empty")))
                 } else {
-                    Body::Html(format!(
-                        "<!doctype html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body><pre>{}</pre></body></html>",
-                        CONSOLE_CSS,
-                        escape(&text)
-                    ))
+                    format!("<pre>{}</pre>", escape(&text))
                 };
+                let body = Body::Html(format!(
+                    "<!doctype html><html><head><meta charset=\"utf-8\"><style>{}</style></head>\
+                     <body data-clear=\"{}\">{inner}<script>{}</script></body></html>",
+                    CONSOLE_CSS, clear, CONSOLE_JS
+                ));
                 Ok(View::new(body)
                     .button(Button::new("run", &i18n::tr("action.run")).icon("run"))
                     .button(Button::new("submit", &i18n::tr("action.submit")).icon("upload"))
@@ -2247,6 +2322,15 @@ impl Views for Runner {
                 }
             }
             return Ok(());
+        }
+        if view == VIEW_CONSOLE {
+            if let ViewEvent::Message(message) = &event {
+                if message == "clear" {
+                    let _ = storage::delete(KEY_CONSOLE);
+                    host::refresh_view(VIEW_CONSOLE);
+                    return Ok(());
+                }
+            }
         }
         if view == VIEW_ACCOUNT {
             if let ViewEvent::Message(message) = &event {

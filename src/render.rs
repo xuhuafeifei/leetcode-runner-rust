@@ -421,12 +421,45 @@ fn append_submit_failure(out: &mut String, value: &serde_json::Value, html: bool
     }
 }
 
+/// Maps LeetCode `Solution.*` line numbers onto the local solution file.
+#[derive(Clone, Copy, Default)]
+pub struct LocalSource<'a> {
+    pub path: &'a str,
+    pub line_offset: usize,
+    pub core_lines: usize,
+}
+
+fn map_judge_text(text: &str, local: Option<LocalSource<'_>>) -> String {
+    match local {
+        Some(src) if !text.is_empty() => {
+            crate::code::remap_judge_error(text, src.path, src.line_offset, src.core_lines)
+        }
+        _ => text.to_owned(),
+    }
+}
+
+fn judge_error_text(value: &serde_json::Value, short_key: &str, full_key: &str) -> String {
+    let a = value_text(value, short_key);
+    let b = value_text(value, full_key);
+    if b.len() > a.len() { b } else { a }
+}
+
 /// The full verdict as plain text for the IDE console.
 pub fn console_report(
     value: &serde_json::Value,
     kind: crate::judge::Kind,
     slug: &str,
     data_input: Option<&str>,
+) -> String {
+    console_report_with(value, kind, slug, data_input, None)
+}
+
+pub fn console_report_with(
+    value: &serde_json::Value,
+    kind: crate::judge::Kind,
+    slug: &str,
+    data_input: Option<&str>,
+    local: Option<LocalSource<'_>>,
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!("===== {slug} =====\n"));
@@ -446,19 +479,11 @@ pub fn console_report(
         out.push_str(&line.join("   "));
         out.push('\n');
     }
-    let compile = {
-        let a = value_text(value, "compile_error");
-        let b = value_text(value, "full_compile_error");
-        if b.len() > a.len() { b } else { a }
-    };
+    let compile = map_judge_text(&judge_error_text(value, "compile_error", "full_compile_error"), local);
     if !compile.trim().is_empty() {
         out.push_str(&format!("{}:\n{compile}\n", tr("result.compile")));
     }
-    let runtime_err = {
-        let a = value_text(value, "runtime_error");
-        let b = value_text(value, "full_runtime_error");
-        if b.len() > a.len() { b } else { a }
-    };
+    let runtime_err = map_judge_text(&judge_error_text(value, "runtime_error", "full_runtime_error"), local);
     if !runtime_err.trim().is_empty() {
         out.push_str(&format!("{}:\n{runtime_err}\n", tr("result.runtimeError")));
     }
@@ -472,6 +497,15 @@ pub fn console_report(
 
 /// The verdict as a small HTML block for the statement pane.
 pub fn result_fragment(value: &serde_json::Value, kind: crate::judge::Kind, data_input: Option<&str>) -> String {
+    result_fragment_with(value, kind, data_input, None)
+}
+
+pub fn result_fragment_with(
+    value: &serde_json::Value,
+    kind: crate::judge::Kind,
+    data_input: Option<&str>,
+    local: Option<LocalSource<'_>>,
+) -> String {
     if crate::judge::is_pending(value) {
         return format!(
             "<div class=\"result pending\"><b>{}</b><p class=\"hint\">{}</p>\
@@ -498,22 +532,35 @@ pub fn result_fragment(value: &serde_json::Value, kind: crate::judge::Kind, data
     if !facts.is_empty() {
         out.push_str(&format!("<span class=\"facts\">{}</span>", facts.join(" · ")));
     }
-    push_labeled_block(&mut out, &tr("result.compile"), &{
-        let a = value_text(value, "compile_error");
-        let b = value_text(value, "full_compile_error");
-        if b.len() > a.len() { b } else { a }
-    });
-    push_labeled_block(&mut out, &tr("result.runtimeError"), &{
-        let a = value_text(value, "runtime_error");
-        let b = value_text(value, "full_runtime_error");
-        if b.len() > a.len() { b } else { a }
-    });
+    push_labeled_block(
+        &mut out,
+        &tr("result.compile"),
+        &map_judge_text(&judge_error_text(value, "compile_error", "full_compile_error"), local),
+    );
+    push_labeled_block(
+        &mut out,
+        &tr("result.runtimeError"),
+        &map_judge_text(&judge_error_text(value, "runtime_error", "full_runtime_error"), local),
+    );
     match kind {
         crate::judge::Kind::Run => append_run_cases(&mut out, value, data_input, true),
         crate::judge::Kind::Submit => append_submit_failure(&mut out, value, true),
     }
     out.push_str("</div>");
     out
+}
+
+/// Short, remapped error body for the failure popup (runtime / compile).
+pub fn judge_error_summary(value: &serde_json::Value, local: Option<LocalSource<'_>>) -> Option<String> {
+    let runtime = map_judge_text(&judge_error_text(value, "runtime_error", "full_runtime_error"), local);
+    if !runtime.trim().is_empty() {
+        return Some(runtime);
+    }
+    let compile = map_judge_text(&judge_error_text(value, "compile_error", "full_compile_error"), local);
+    if !compile.trim().is_empty() {
+        return Some(compile);
+    }
+    None
 }
 
 /// The statement without a document wrapper: what the split editor injects.

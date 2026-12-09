@@ -32,6 +32,104 @@ pub fn typed_code(content: &str) -> String {
     if core.is_empty() { content.trim().to_owned() } else { core }
 }
 
+/// How many lines sit above the first line of [`typed_code`] in the local file.
+/// Judge `Line N` in `Solution.*` maps to local line `N + offset`.
+pub fn typed_code_line_offset(content: &str) -> usize {
+    let core = core_code(content);
+    if core.is_empty() {
+        return 0;
+    }
+    for (index, line) in content.lines().enumerate() {
+        if line.contains(LINE_START) {
+            return index + 1;
+        }
+    }
+    0
+}
+
+/// Number of lines in the code the judge sees (for ignoring driver traceback frames).
+pub fn typed_code_line_count(content: &str) -> usize {
+    typed_code(content).lines().count()
+}
+
+/// Rewrite LeetCode `Solution.py` line refs to the local solution path when they
+/// fall inside the submitted core. Leaves driver / wrapper frames unchanged.
+pub fn remap_judge_error(text: &str, local_path: &str, offset: usize, core_lines: usize) -> String {
+    if text.is_empty() || (offset == 0 && local_path.is_empty()) {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut first_local: Option<usize> = None;
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if let Some((mapped, rest)) = remap_line_ref(line, local_path, offset, core_lines) {
+            first_local.get_or_insert(mapped);
+            out.push_str(&rest);
+        } else {
+            out.push_str(line);
+        }
+    }
+    if let Some(local_line) = first_local {
+        if !local_path.is_empty() {
+            out.push_str(&format!("\n→ {local_path}:{local_line}"));
+        }
+    }
+    out
+}
+
+fn rewrite_solution_path(text: &str, local_path: &str) -> String {
+    if local_path.is_empty() {
+        return text.to_owned();
+    }
+    if let Some(start) = text.find("(Solution.") {
+        if let Some(rel) = text[start..].find(')') {
+            let end = start + rel + 1;
+            return format!("{}({}){}", &text[..start], local_path, &text[end..]);
+        }
+    }
+    text.to_owned()
+}
+
+fn remap_line_ref(line: &str, local_path: &str, offset: usize, core_lines: usize) -> Option<(usize, String)> {
+    // "Line 16 in minimumAverageDifference (Solution.py)"
+    if let Some(rest) = line.strip_prefix("Line ") {
+        let mut parts = rest.splitn(2, ' ');
+        let number = parts.next()?;
+        let tail = parts.next().unwrap_or("");
+        let judge_line: usize = number.parse().ok()?;
+        if judge_line == 0 || judge_line > core_lines {
+            return None;
+        }
+        let local_line = judge_line + offset;
+        if let Some(after_in) = tail.strip_prefix("in ") {
+            let rewritten = rewrite_solution_path(after_in, local_path);
+            return Some((local_line, format!("Line {local_line} in {rewritten}")));
+        }
+        // "Line 5: SyntaxError: ..."
+        if tail.starts_with(':') {
+            return Some((local_line, format!("Line {local_line}{tail}")));
+        }
+    }
+    // "... on line 77" inside a message (IndentationError, etc.)
+    if let Some(pos) = line.find(" on line ") {
+        let (head, tail) = line.split_at(pos);
+        let number = tail[" on line ".len()..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap_or("");
+        let judge_line: usize = number.parse().ok()?;
+        if judge_line == 0 || judge_line > core_lines {
+            return None;
+        }
+        let local_line = judge_line + offset;
+        let suffix = &tail[" on line ".len() + number.len()..];
+        return Some((local_line, format!("{head} on line {local_line}{suffix}")));
+    }
+    None
+}
+
 /// Replace the marked core with `new_core`, or rebuild a marked file when markers are gone.
 pub fn replace_core(content: &str, new_core: &str, comment: &str) -> String {
     let new_core = new_core.trim_end();
@@ -133,5 +231,16 @@ mod tests {
         assert!(next.contains("// 1. Two Sum"));
         assert!(next.contains("new()"));
         assert!(!next.contains("old"));
+    }
+
+    #[test]
+    fn maps_judge_lines_past_the_header() {
+        let src = "# head\n# more\n# lc-start-line\nclass Solution:\n    def f(self):\n        a\n# lc-end-line\n";
+        assert_eq!(typed_code_line_offset(src), 3);
+        assert_eq!(typed_code_line_count(src), 3);
+        let err = "NameError: name 'a' is not defined\n    a\nLine 3 in f (Solution.py)";
+        let mapped = remap_judge_error(err, ".leetcode/x.leetcode.py", 3, 3);
+        assert!(mapped.contains("Line 6 in f (.leetcode/x.leetcode.py)"));
+        assert!(mapped.contains("→ .leetcode/x.leetcode.py:6"));
     }
 }
