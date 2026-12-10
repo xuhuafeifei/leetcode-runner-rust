@@ -7,10 +7,12 @@
 mod api;
 mod code;
 mod config;
+mod filters;
 mod i18n;
 mod judge;
 mod lang;
 mod model;
+mod playlists;
 mod queries;
 mod render;
 
@@ -30,6 +32,13 @@ const KEY_CONSOLE: &str = "console.text";
 const CONSOLE_LIMIT: usize = 40_000;
 const KEY_LIST: &str = "list.cache";
 const KEY_QUERY: &str = "list.query";
+const KEY_CATEGORY: &str = "list.category";
+const KEY_DIFFICULTY: &str = "list.difficulty";
+const KEY_STATUS: &str = "list.status";
+const KEY_PLAYLIST: &str = "list.playlist";
+const KEY_LIST_VISIBLE: &str = "list.visible";
+/// How many filtered rows to paint at once (keeps the HTML panel snappy).
+const LIST_CHUNK: usize = 200;
 
 const KEY_LAST: &str = "last";
 const STATUS_ID: &str = "leetcode";
@@ -251,7 +260,21 @@ fn apply_system_defaults() -> bool {
 
 /// Wipe site / 题面语言 / 默认编程语言, then re-seed from IP.
 fn clear_system_prefs() {
-    for key in ["site", "site.manual", "statement.lang", "lang", KEY_REGION_CN, KEY_REGION_SOURCE, KEY_LIST, KEY_QUERY] {
+    for key in [
+        "site",
+        "site.manual",
+        "statement.lang",
+        "lang",
+        KEY_REGION_CN,
+        KEY_REGION_SOURCE,
+        KEY_LIST,
+        KEY_QUERY,
+        KEY_CATEGORY,
+        KEY_DIFFICULTY,
+        KEY_STATUS,
+        KEY_PLAYLIST,
+        KEY_LIST_VISIBLE,
+    ] {
         let _ = storage::delete(key);
     }
     clear_statement_cache();
@@ -296,31 +319,119 @@ fn list_query() -> Option<String> {
     get(KEY_QUERY).filter(|query| !query.trim().is_empty())
 }
 
+fn list_category() -> String {
+    get(KEY_CATEGORY).unwrap_or_default()
+}
+
+fn list_difficulty() -> String {
+    get(KEY_DIFFICULTY).unwrap_or_default()
+}
+
+fn list_status() -> String {
+    get(KEY_STATUS).unwrap_or_default()
+}
+
+fn list_playlist() -> String {
+    get(KEY_PLAYLIST).unwrap_or_default()
+}
+
+fn any_list_filter() -> bool {
+    list_query().is_some()
+        || !list_category().is_empty()
+        || !list_difficulty().is_empty()
+        || !list_status().is_empty()
+        || !list_playlist().is_empty()
+}
+
+fn list_visible() -> usize {
+    get(KEY_LIST_VISIBLE)
+        .and_then(|value| value.parse().ok())
+        .filter(|n: &usize| *n > 0)
+        .unwrap_or(LIST_CHUNK)
+}
+
+fn reset_list_visible() {
+    let _ = storage::delete(KEY_LIST_VISIBLE);
+}
+
+fn set_list_filter(key: &str, raw: &str) {
+    let value = if raw == "all" { "" } else { raw };
+    if value.is_empty() {
+        let _ = storage::delete(key);
+    } else {
+        store(key, value);
+    }
+}
+
+fn clear_list_filters() {
+    for key in [KEY_QUERY, KEY_CATEGORY, KEY_DIFFICULTY, KEY_STATUS, KEY_PLAYLIST] {
+        let _ = storage::delete(key);
+    }
+    reset_list_visible();
+    invalidate_list_rows();
+}
+
+/// Handles native-pick filter chips and clear.
+fn apply_list_filter_message(message: &str) -> Result<bool, Error> {
+    if message == "filter-clear" {
+        clear_list_filters();
+        nav_push("list");
+        host::refresh_view(VIEW_ACCOUNT);
+        return Ok(true);
+    }
+    if let Some(kind) = message.strip_prefix("pick-filter:") {
+        return pick_list_filter(kind);
+    }
+    Ok(false)
+}
+
 fn display_list() -> Vec<Brief> {
-    let all = cached_list();
-    let Some(query) = list_query() else {
-        return all;
-    };
-    let needle = query.to_ascii_lowercase();
-    all.into_iter()
+    let category = list_category();
+    let difficulty = list_difficulty();
+    let status = list_status();
+    let playlist = list_playlist();
+    let query = list_query();
+    cached_list()
+        .into_iter()
+        .filter(|problem| playlists::matches(problem, &playlist))
+        .filter(|problem| filters::category_matches(problem, &category))
+        .filter(|problem| filters::difficulty_matches(problem, &difficulty))
+        .filter(|problem| filters::status_matches(problem, &status))
         .filter(|problem| {
+            let Some(query) = query.as_deref() else {
+                return true;
+            };
+            let needle = query.to_ascii_lowercase();
             problem.frontend_question_id.contains(needle.trim())
                 || problem.title.to_ascii_lowercase().contains(&needle)
-                || problem.title_cn.as_deref().map(|title| title.to_ascii_lowercase().contains(&needle)).unwrap_or(false)
+                || problem
+                    .title_cn
+                    .as_deref()
+                    .map(|title| title.to_ascii_lowercase().contains(&needle))
+                    .unwrap_or(false)
                 || problem.title_slug.to_ascii_lowercase().contains(&needle)
         })
         .collect()
 }
 
-fn store_list(items: &[Brief]) {
+fn store_list_data(items: &[Brief]) {
     if let Ok(json) = serde_json::to_string(items) {
         store(KEY_LIST, &json);
     }
+}
+
+fn store_list(items: &[Brief]) {
+    store_list_data(items);
     invalidate_list_rows();
 }
 
 fn invalidate_list_rows() {
     let _ = storage::delete(KEY_LIST_ROWS);
+}
+
+fn paint_list(items: &[Brief]) {
+    store_list(items);
+    host::refresh_view(VIEW_ACCOUNT);
 }
 
 fn current_panel() -> String {
@@ -492,11 +603,7 @@ fn difficulty_label(difficulty: Option<&str>, zh: bool) -> String {
 }
 
 fn status_class(status: Option<&str>) -> &'static str {
-    match status.map(|value| value.to_ascii_lowercase()).as_deref() {
-        Some("ac") => "ac",
-        Some("tried") => "tried",
-        _ => "todo",
-    }
+    filters::status_bucket(status)
 }
 
 /// LeetCode may send `acRate` as a ratio (0–1) or as a percent (0–100).
@@ -616,14 +723,118 @@ fn build_problem_rows(problems: &[Brief], zh: bool) -> String {
     rows
 }
 
-/// Compact problem list: neutral title, coloured difficulty chip, rate, solved mark.
-fn problems_html(problems: &[Brief], zh: bool, banner: Option<&str>) -> String {
+fn filter_value_label(options: &[(&str, &str)], active: &str) -> String {
+    options
+        .iter()
+        .find(|(slug, _)| *slug == active)
+        .map(|(_, key)| i18n::tr(key))
+        .unwrap_or_else(|| i18n::tr("filter.any"))
+}
+
+/// Compact chip that opens OpenIDEA's native `host::pick` (not an HTML `<select>`).
+fn filter_chip(kind: &str, label: &str, options: &[(&str, &str)], active: &str) -> String {
+    let on = if active.is_empty() { "" } else { " is-on" };
+    let value = escape(&filter_value_label(options, active));
+    format!(
+        "<button type=\"button\" class=\"filter-chip{on}\" data-pick-filter=\"{}\" title=\"{}\">\
+           <span class=\"k\">{}</span><span class=\"v\">{}</span><span class=\"chev\" aria-hidden=\"true\">▾</span>\
+         </button>",
+        escape(kind),
+        escape(label),
+        escape(label),
+        value,
+    )
+}
+
+fn filter_bar_html() -> String {
+    let filtering = any_list_filter();
+    let clear = if filtering {
+        format!(
+            "<button type=\"button\" class=\"filter-clear\" data-filter-clear=\"1\" title=\"{}\">{}</button>",
+            escape(&i18n::tr("filter.clear")),
+            escape(&i18n::tr("filter.clearShort"))
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "<div class=\"filters\" role=\"toolbar\" aria-label=\"{}\">\
+           {}{}{}{}\
+           {clear}\
+         </div>",
+        escape(&i18n::tr("filter.bar")),
+        filter_chip("playlist", &i18n::tr("filter.playlist"), playlists::OPTIONS, &list_playlist()),
+        filter_chip("category", &i18n::tr("filter.category"), filters::CATEGORY, &list_category()),
+        filter_chip("difficulty", &i18n::tr("filter.difficulty"), filters::DIFFICULTY, &list_difficulty()),
+        filter_chip("status", &i18n::tr("filter.status"), filters::STATUS, &list_status()),
+    )
+}
+
+fn pick_filter_options(kind: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match kind {
+        "playlist" => Some(playlists::OPTIONS),
+        "category" => Some(filters::CATEGORY),
+        "difficulty" => Some(filters::DIFFICULTY),
+        "status" => Some(filters::STATUS),
+        _ => None,
+    }
+}
+
+fn filter_storage_key(kind: &str) -> Option<&'static str> {
+    match kind {
+        "playlist" => Some(KEY_PLAYLIST),
+        "category" => Some(KEY_CATEGORY),
+        "difficulty" => Some(KEY_DIFFICULTY),
+        "status" => Some(KEY_STATUS),
+        _ => None,
+    }
+}
+
+fn pick_list_filter(kind: &str) -> Result<bool, Error> {
+    let Some(options) = pick_filter_options(kind) else {
+        return Ok(false);
+    };
+    let Some(key) = filter_storage_key(kind) else {
+        return Ok(false);
+    };
+    let title = match kind {
+        "playlist" => i18n::tr("filter.playlist"),
+        "category" => i18n::tr("filter.category"),
+        "difficulty" => i18n::tr("filter.difficulty"),
+        "status" => i18n::tr("filter.status"),
+        _ => return Ok(false),
+    };
+    let items: Vec<PickItem> = options
+        .iter()
+        .map(|(slug, i18n_key)| {
+            let id = if slug.is_empty() { "all" } else { *slug };
+            PickItem::new(id, &i18n::tr(i18n_key))
+        })
+        .collect();
+    let Some(chosen) = host::pick(&title, &items)? else {
+        return Ok(true);
+    };
+    set_list_filter(key, &chosen);
+    reset_list_visible();
+    invalidate_list_rows();
+    nav_push("list");
+    host::refresh_view(VIEW_ACCOUNT);
+    Ok(true)
+}
+
+/// Compact problem list: filter dropdowns, then a windowed row list.
+fn problems_html(problems: &[Brief], zh: bool, banner: Option<&str>, total_filtered: usize) -> String {
+    let visible = problems.len();
     // Reuse cached row markup when returning home — rebuilding thousands of rows is the lag.
     let cache_key = format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}",
         if zh { "zh" } else { "en" },
         list_query().unwrap_or_default(),
-        problems.len()
+        list_playlist(),
+        list_category(),
+        list_difficulty(),
+        list_status(),
+        visible
     );
     let rows = match get(KEY_LIST_ROWS) {
         Some(cached) if cached.starts_with(&format!("{cache_key}\n")) => {
@@ -638,7 +849,26 @@ fn problems_html(problems: &[Brief], zh: bool, banner: Option<&str>) -> String {
     let head = banner
         .map(|text| format!("<div class=\"banner\">{}</div>", escape(text)))
         .unwrap_or_default();
-    account_shell(&format!("{head}<div class=\"list\">{rows}</div>"))
+    let more = if visible < total_filtered {
+        format!(
+            "<div class=\"more-wrap\">\
+               <button type=\"button\" class=\"more\" data-more=\"1\">{}</button>\
+             </div>",
+            escape(&i18n::tr_with(
+                "list.more",
+                &[
+                    ("shown", visible.to_string()),
+                    ("total", total_filtered.to_string()),
+                ],
+            ))
+        )
+    } else {
+        String::new()
+    };
+    account_shell(&format!(
+        "{head}{}<div class=\"list\">{rows}</div>{more}",
+        filter_bar_html()
+    ))
 }
 
 fn cal_month_key(year: i32, month: u32) -> String {
@@ -893,6 +1123,27 @@ const ACCOUNT_JS: &str = r#"
       api.postMessage('calendar-day:' + day.getAttribute('data-day'));
       return;
     }
+    var clearFilters = event.target.closest('[data-filter-clear]');
+    if (clearFilters) {
+      event.preventDefault();
+      event.stopPropagation();
+      api.postMessage('filter-clear');
+      return;
+    }
+    var pick = event.target.closest('[data-pick-filter]');
+    if (pick) {
+      event.preventDefault();
+      event.stopPropagation();
+      api.postMessage('pick-filter:' + (pick.getAttribute('data-pick-filter') || ''));
+      return;
+    }
+    var more = event.target.closest('[data-more]');
+    if (more) {
+      event.preventDefault();
+      event.stopPropagation();
+      api.postMessage('list-more');
+      return;
+    }
     var row = event.target.closest('[data-slug]');
     if (!row) return;
     event.preventDefault();
@@ -1011,6 +1262,58 @@ body {
   color: var(--openidea-fg-muted, #57606a);
   background: color-mix(in srgb, var(--openidea-accent, #0b62c4) 8%, transparent);
   border-bottom: 1px solid var(--openidea-border, color-mix(in srgb, var(--openidea-fg, #000) 8%, transparent));
+}
+.filters {
+  display: flex; flex-wrap: nowrap; gap: 6px; align-items: center;
+  padding: 6px 8px; margin: 0; overflow-x: auto;
+  border-bottom: 1px solid var(--openidea-border, color-mix(in srgb, var(--openidea-fg, #000) 8%, transparent));
+  background: var(--openidea-bg-elevated, color-mix(in srgb, var(--openidea-fg, #000) 3%, transparent));
+}
+.filter-chip {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 4px;
+  max-width: 42%;
+  font: inherit; font-size: 12px; font-weight: 650; height: 28px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--openidea-border, color-mix(in srgb, var(--openidea-fg, #000) 14%, transparent));
+  border-radius: 999px; background: var(--openidea-bg, transparent); color: inherit; cursor: pointer;
+}
+.filter-chip .k {
+  color: var(--openidea-fg-muted, #57606a); font-weight: 650;
+}
+.filter-chip .v {
+  max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.filter-chip .chev {
+  font-size: 10px; opacity: .7; margin-left: 1px;
+}
+.filter-chip:hover {
+  border-color: color-mix(in srgb, var(--openidea-accent, #0b62c4) 35%, transparent);
+  background: var(--openidea-bg-hover, color-mix(in srgb, var(--openidea-fg, #000) 5%, transparent));
+}
+.filter-chip.is-on {
+  border-color: color-mix(in srgb, var(--openidea-accent, #0b62c4) 50%, transparent);
+  background: var(--openidea-bg-selected, color-mix(in srgb, var(--openidea-accent, #0b62c4) 10%, transparent));
+}
+.filter-chip.is-on .k { color: var(--openidea-accent, #0b62c4); }
+.filter-clear {
+  flex: 0 0 auto; margin-left: auto;
+  font: inherit; font-size: 12px; font-weight: 650; height: 28px; padding: 0 10px;
+  border: 1px dashed var(--openidea-border, color-mix(in srgb, var(--openidea-fg, #000) 18%, transparent));
+  border-radius: 999px; background: transparent; color: var(--openidea-fg-muted, #57606a); cursor: pointer;
+}
+.filter-clear:hover {
+  color: var(--openidea-accent, #0b62c4);
+  border-color: color-mix(in srgb, var(--openidea-accent, #0b62c4) 40%, transparent);
+}
+.more-wrap { padding: 8px 10px 12px; }
+.more {
+  width: 100%; font: inherit; font-size: 12.5px; font-weight: 650; height: 32px;
+  border: 1px solid var(--openidea-border, color-mix(in srgb, var(--openidea-fg, #000) 12%, transparent));
+  border-radius: 8px; background: transparent; color: inherit; cursor: pointer;
+}
+.more:hover {
+  background: var(--openidea-bg-hover, color-mix(in srgb, var(--openidea-fg, #000) 6%, transparent));
 }
 .list { display: flex; flex-direction: column; padding: 6px; gap: 2px; }
 .row {
@@ -1796,7 +2099,8 @@ impl Runner {
         Ok((title, html))
     }
 
-    /// Fetches every problem (paged) and caches the whole list.
+    /// Fetches every problem (paged). Paints after the first page, then only
+    /// occasionally while paging (full HTML rebuilds are expensive), and once more at the end.
     fn refresh_list(&mut self, keyword: Option<&str>) -> Result<Option<String>, Error> {
         let config = Config::load();
         let mut client = Self::client(&config);
@@ -1804,6 +2108,9 @@ impl Runner {
         let mut all: Vec<Brief> = Vec::new();
         let mut skip: u32 = 0;
         let mut total: u64 = 0;
+        let mut page_n: u32 = 0;
+        let _ = storage::delete(KEY_QUERY);
+        reset_list_visible();
         loop {
             if task.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -1813,14 +2120,22 @@ impl Runner {
             let empty = page.is_empty();
             all.extend(page);
             skip += 100;
+            page_n += 1;
             task.report(all.len() as u32, Some(total as u32), Some(&i18n::tr("list.loading")));
-            if !has_more || empty || all.len() as u64 >= total {
+            let done = !has_more || empty || all.len() as u64 >= total;
+            // First page → immediate UI; then every 5 pages; always paint the final page.
+            if page_n == 1 || done || page_n % 5 == 0 {
+                if page_n == 1 {
+                    nav_push("list");
+                }
+                paint_list(&all);
+            } else {
+                store_list_data(&all);
+            }
+            if done {
                 break;
             }
         }
-        let _ = storage::delete(KEY_QUERY);
-        store_list(&all);
-        host::refresh_view(VIEW_ACCOUNT);
         Ok(Some(i18n::tr_with("list.count", &[("shown", format!("{} / {total}", all.len()))])))
     }
 
@@ -1842,6 +2157,7 @@ impl Runner {
             self.refresh_list(None)?;
         }
         store(KEY_QUERY, &needle);
+        reset_list_visible();
         invalidate_list_rows();
         nav_push("list");
         host::refresh_view(VIEW_ACCOUNT);
@@ -1854,6 +2170,7 @@ impl Runner {
 
     fn clear_search(&mut self) -> Result<Option<String>, Error> {
         let _ = storage::delete(KEY_QUERY);
+        reset_list_visible();
         invalidate_list_rows();
         nav_push("list");
         host::refresh_view(VIEW_ACCOUNT);
@@ -2139,9 +2456,12 @@ impl Views for Runner {
         let config = Config::load();
         match view {
             VIEW_ACCOUNT => {
-                let problems = display_list();
+                let filtered = display_list();
+                let total_filtered = filtered.len();
+                let visible_n = list_visible().min(total_filtered);
+                let problems: Vec<Brief> = filtered.into_iter().take(visible_n).collect();
                 let signed_in = host::secret_is_set(api::COOKIE_SECRET);
-                let filtering = list_query().is_some();
+                let filtering = any_list_filter();
                 let content = match get("statement.lang").as_deref() {
                     Some("zh") => i18n::tr("content.zh"),
                     Some("en") => i18n::tr("content.en"),
@@ -2150,21 +2470,23 @@ impl Views for Runner {
                 let status = if let Some(query) = list_query() {
                     i18n::tr_with(
                         "list.filtered",
-                        &[("shown", problems.len().to_string()), ("query", query)],
+                        &[("shown", total_filtered.to_string()), ("query", query)],
                     )
+                } else if filtering {
+                    i18n::tr_with("list.count", &[("shown", total_filtered.to_string())])
                 } else {
                     format!(
                         "{} · {} · {content} · {}",
                         config.site.host(),
                         config.lang,
-                        i18n::tr_with("list.count", &[("shown", problems.len().to_string())])
+                        i18n::tr_with("list.count", &[("shown", total_filtered.to_string())])
                     )
                 };
                 let panel = current_panel();
                 let show_calendar = signed_in && panel == "calendar";
                 let show_account = !signed_in
                     || panel == "account"
-                    || (!show_calendar && problems.is_empty() && !filtering);
+                    || (!show_calendar && total_filtered == 0 && !filtering && cached_list().is_empty());
                 let body = if show_calendar {
                     let (ty, tm, td) = today_ymd();
                     let year = get(KEY_CAL_YEAR).and_then(|v| v.parse().ok()).unwrap_or(ty);
@@ -2174,7 +2496,7 @@ impl Views for Runner {
                     Body::Html(calendar_html(year, month, &selected, &challenges, content_zh()))
                 } else if signed_in && !show_account {
                     let banner = filtering.then_some(status.as_str());
-                    Body::Html(problems_html(&problems, content_zh(), banner))
+                    Body::Html(problems_html(&problems, content_zh(), banner, total_filtered))
                 } else {
                     Body::Html(account_html(&config, get(KEY_NAME).as_deref(), signed_in))
                 };
@@ -2361,6 +2683,16 @@ impl Views for Runner {
                 }
                 if let Some(date) = message.strip_prefix("calendar-day:") {
                     self.calendar_select_day(date)?;
+                    return Ok(());
+                }
+                if apply_list_filter_message(message)? {
+                    return Ok(());
+                }
+                if message == "list-more" {
+                    let next = list_visible().saturating_add(LIST_CHUNK);
+                    store(KEY_LIST_VISIBLE, &next.to_string());
+                    invalidate_list_rows();
+                    host::refresh_view(VIEW_ACCOUNT);
                     return Ok(());
                 }
             }
