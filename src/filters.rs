@@ -37,13 +37,26 @@ const JS_FIDS: &[&str] = &[
     "2797", "2803", "2804", "2805", "2821", "2822", "2823",
 ];
 
+/// Categories that sit beside Algorithms in the site UI (not “all problems”).
+const SPECIALIZED: &[&str] = &["database", "shell", "concurrency"];
+
 pub fn category_matches(problem: &Brief, category: &str) -> bool {
     let slug = category.trim();
-    if slug.is_empty() || slug == "algorithms" {
+    if slug.is_empty() {
         return true;
     }
     if slug == "javascript" {
         return JS_FIDS.iter().any(|id| *id == problem.frontend_question_id.trim());
+    }
+    // Algorithms ≈ everything that is not a specialized category (distinct from All).
+    if slug == "algorithms" {
+        if JS_FIDS.iter().any(|id| *id == problem.frontend_question_id.trim()) {
+            return false;
+        }
+        return !problem.topic_tags.iter().any(|tag| {
+            let tag = tag.slug.as_str();
+            SPECIALIZED.contains(&tag) || tag == "pandas"
+        });
     }
     let want = if slug == "pandas" { "database" } else { slug };
     problem.topic_tags.iter().any(|tag| tag.slug == want)
@@ -122,5 +135,19 @@ mod tests {
         let db = brief("175", "EASY", None, &["database"]);
         assert!(category_matches(&db, "database"));
         assert!(!category_matches(&brief("1", "EASY", None, &["array"]), "database"));
+    }
+
+    #[test]
+    fn category_algorithms_excludes_specialized() {
+        let algo = brief("1", "EASY", None, &["array"]);
+        let db = brief("175", "EASY", None, &["database"]);
+        assert!(category_matches(&algo, ""));
+        assert!(category_matches(&db, ""));
+        assert!(category_matches(&algo, "algorithms"));
+        assert!(!category_matches(&db, "algorithms"));
+        assert!(category_matches(&db, "database"));
+        let js = brief("2618", "EASY", None, &["array"]);
+        assert!(!category_matches(&js, "algorithms"));
+        assert!(category_matches(&js, "javascript"));
     }
 }
