@@ -2282,28 +2282,56 @@ impl Runner {
         self.apply_panel(&stack[next])
     }
 
-    fn show_calendar(&mut self) -> Result<Option<String>, Error> {
-        let (y, m, d) = today_ymd();
-        let selected = format!("{y}-{m:02}-{d:02}");
-        let task = host::begin_task(&i18n::tr("calendar.loading"), true);
-        // Always land on today, and force-refresh so a stale empty cache cannot hide today's problem.
-        let challenges = load_month_challenges_opts(y, m, true)?;
+    /// Same as the JB flame button: refresh streak state, then open today's problem.
+    fn open_today(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let task = host::begin_task(&i18n::tr("today.loading"), true);
+        // Overnight sessions can keep yesterday's solved flame — refresh first.
+        let _ = self.refresh_today_badge();
         if task.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        let slug = match get(KEY_TODAY_SLUG).filter(|s| !s.is_empty()) {
+            Some(slug) => slug,
+            None => {
+                let config = Config::load();
+                let today = Self::client(&config).quick().question_of_today().map_err(|error| {
+                    host::log(LogLevel::Warn, &format!("today open: {error}"));
+                    error
+                })?;
+                let slug = today
+                    .question
+                    .as_ref()
+                    .and_then(|q| q.title_slug.clone())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::Failed(i18n::tr("today.missing")))?;
+                store(KEY_TODAY_SLUG, &slug);
+                store(KEY_TODAY_DONE, if today.is_finished() { "1" } else { "0" });
+                slug
+            }
+        };
+        if task.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        // Side panel: show the month view. Open the problem first so a slow
+        // calendar fetch cannot make the flame feel dead (JB opens the file).
+        let (y, m, d) = today_ymd();
+        let selected = format!("{y}-{m:02}-{d:02}");
         store(KEY_CAL_YEAR, &y.to_string());
         store(KEY_CAL_MONTH, &m.to_string());
         store(KEY_CAL_SELECTED, &selected);
         nav_push("calendar");
-        if let Some(today) = challenges.iter().find(|c| c.date == selected) {
-            if let Some(slug) = today.question.as_ref().and_then(|q| q.title_slug.clone()) {
-                store(KEY_TODAY_SLUG, &slug);
-            }
-            store(KEY_TODAY_DONE, if today.is_finished() { "1" } else { "0" });
-        }
-        host::reveal_view(VIEW_ACCOUNT)?;
         host::refresh_view(VIEW_ACCOUNT);
-        Ok(Some(i18n::tr("action.today")))
+        let opened = self.open_slug(ctx, &slug)?;
+        if let Ok(challenges) = load_month_challenges(y, m) {
+            if let Some(today) = challenges.iter().find(|c| c.date == selected) {
+                if let Some(s) = today.question.as_ref().and_then(|q| q.title_slug.clone()) {
+                    store(KEY_TODAY_SLUG, &s);
+                }
+                store(KEY_TODAY_DONE, if today.is_finished() { "1" } else { "0" });
+            }
+            host::refresh_view(VIEW_ACCOUNT);
+        }
+        Ok(opened.or_else(|| Some(i18n::tr("action.today"))))
     }
 
     fn calendar_nav(&mut self, action: &str) -> Result<(), Error> {
@@ -2436,7 +2464,7 @@ impl Plugin for Runner {
                 invalidate_list_rows();
                 self.refresh_list(None)
             }
-            "today" | "today-done" => self.show_calendar(),
+            "today" | "today-done" => self.open_today(ctx),
             "pick-language" => self.pick_language(),
             "pick-site" => self.pick_site(),
             "pick-content" => self.pick_content(),
@@ -2713,7 +2741,7 @@ impl Views for Runner {
                         return Ok(());
                     }
                     "today" => {
-                        self.show_calendar()?;
+                        self.open_today(ctx)?;
                         return Ok(());
                     }
                     "search" => {
@@ -2774,7 +2802,7 @@ impl Views for Runner {
                 return Ok(());
             }
             (VIEW_ACCOUNT, "today") => {
-                self.show_calendar()?;
+                self.open_today(ctx)?;
                 return Ok(());
             }
             (VIEW_ACCOUNT, "pick-language") => {

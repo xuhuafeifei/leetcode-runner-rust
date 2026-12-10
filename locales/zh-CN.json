@@ -60,6 +60,7 @@
   "action.today": "🔥 每日一题",
   "account.statusDetail": "已登录：{name}\n站点：{site}",
   "today.missing": "今天没有每日一题。",
+  "today.loading": "正在打开每日一题…",
   "calendar.loading": "加载每日一题日历…",
   "calendar.prev": "上个月",
   "calendar.next": "下个月",

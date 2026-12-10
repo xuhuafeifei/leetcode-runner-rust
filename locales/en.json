@@ -60,6 +60,7 @@
   "action.today": "🔥 Daily",
   "account.statusDetail": "Signed in as {name}\nSite: {site}",
   "today.missing": "No daily challenge today.",
+  "today.loading": "Opening daily challenge…",
   "calendar.loading": "Loading daily calendar…",
   "calendar.prev": "Previous month",
   "calendar.next": "Next month",
