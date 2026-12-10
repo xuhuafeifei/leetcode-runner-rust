@@ -1,6 +1,6 @@
 id = "fgbg.leetcode-runner"
 name = "LeetCode Runner"
-version = "0.1.3"
+version = "0.1.4"
 description = "Solve LeetCode problems in the IDE: fetch the statement, write code, run and submit against the official judge."
 authors = ["飞哥不鸽"]
 license = "Apache-2.0"
