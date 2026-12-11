@@ -124,7 +124,7 @@ pub fn is_ready(value: &Value) -> bool {
     if status_code(value).is_some() {
         return true;
     }
-    matches!(value.get("status_msg").and_then(Value::as_str), Some("Accepted"))
+    matches_accepted_msg(value.get("status_msg").and_then(Value::as_str))
 }
 
 pub fn is_pending(value: &Value) -> bool {
@@ -137,14 +137,91 @@ pub fn status_code(value: &Value) -> Option<i64> {
     })
 }
 
+fn as_count(value: &Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
+}
+
+fn matches_accepted_msg(message: Option<&str>) -> bool {
+    matches!(message, Some(msg) if msg.eq_ignore_ascii_case("Accepted") || msg == "通过")
+}
+
+/// Case counts from interpret/submit. Prefer these over bare `status_code == 10`:
+/// a Run that finishes without crashing often still reports code 10 / "通过"
+/// while `total_correct < total_testcases`.
+fn case_counts(value: &Value) -> Option<(u64, u64)> {
+    let correct = as_count(value, "total_correct")?;
+    let total = as_count(value, "total_testcases")
+        .or_else(|| {
+            value
+                .get("compare_result")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().count() as u64)
+        })
+        .or_else(|| match value.get("code_answer") {
+            Some(Value::Array(items)) if !items.is_empty() => Some(items.len() as u64),
+            _ => None,
+        })?;
+    if total == 0 {
+        return None;
+    }
+    Some((correct, total))
+}
+
+fn compare_all_passed(value: &Value) -> Option<bool> {
+    let flags = value.get("compare_result").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    Some(flags.chars().all(|c| c == '1'))
+}
+
+/// True only when every test case passed (JB `isCorrectAnswer` parity).
 pub fn is_accepted(value: &Value) -> bool {
-    status_code(value) == Some(10) || value.get("status_msg").and_then(Value::as_str) == Some("Accepted")
+    if is_pending(value) {
+        return false;
+    }
+    // Explicit error codes always fail, even if counts look odd.
+    match status_code(value) {
+        Some(11 | 12 | 13 | 14 | 15 | 16 | 20) => return false,
+        _ => {}
+    }
+    // Always prefer per-case evidence over status_code / "通过".
+    if let Some((correct, total)) = case_counts(value) {
+        return correct == total;
+    }
+    if let Some(all) = compare_all_passed(value) {
+        return all;
+    }
+    if let Some(ok) = value.get("correct_answer").and_then(Value::as_bool) {
+        return ok;
+    }
+    status_code(value) == Some(10) || matches_accepted_msg(value.get("status_msg").and_then(Value::as_str))
 }
 
 /// A short, localized verdict line.
 pub fn verdict(value: &Value) -> String {
     if is_pending(value) {
         return tr("result.pending");
+    }
+    // Run often returns status_code 10 with failing cases — never trust that alone.
+    if let Some((correct, total)) = case_counts(value) {
+        return if correct == total {
+            tr("verdict.accepted")
+        } else {
+            tr("verdict.wrong")
+        };
+    }
+    if let Some(all) = compare_all_passed(value) {
+        return if all {
+            tr("verdict.accepted")
+        } else {
+            tr("verdict.wrong")
+        };
+    }
+    if let Some(ok) = value.get("correct_answer").and_then(Value::as_bool) {
+        return if ok {
+            tr("verdict.accepted")
+        } else {
+            tr("verdict.wrong")
+        };
     }
     let message = value.get("status_msg").and_then(Value::as_str).unwrap_or("");
     let key = match status_code(value) {
@@ -154,6 +231,7 @@ pub fn verdict(value: &Value) -> String {
         Some(14) => Some("verdict.timeout"),
         Some(15) => Some("verdict.runtime"),
         Some(20) => Some("verdict.compile"),
+        _ if matches_accepted_msg(Some(message)) => Some("verdict.accepted"),
         _ => None,
     };
     match key {
@@ -187,5 +265,64 @@ mod tests {
     fn ids_come_from_either_endpoint() {
         assert_eq!(id_of(&json!({"interpret_id": "a"}), &["interpret_id"]).as_deref(), Some("a"));
         assert_eq!(id_of(&json!({"submission_id": 7}), &["submission_id"]).as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn run_status_10_with_failed_cases_is_not_accepted() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        let value = json!({
+            "status_code": 10,
+            "status_msg": "Accepted",
+            "run_success": true,
+            "total_correct": "1",
+            "total_testcases": "3",
+            "compare_result": "100",
+        });
+        assert!(!is_accepted(&value));
+        assert_eq!(verdict(&value), tr("verdict.wrong"));
+    }
+
+    #[test]
+    fn run_status_10_without_total_testcases_uses_compare_result() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        // Mirrors CN interpret payloads that omit total_testcases but still
+        // ship compare_result / code_answer (console can show 1/2 either way).
+        let value = json!({
+            "status_code": 10,
+            "status_msg": "通过",
+            "run_success": true,
+            "total_correct": 1,
+            "compare_result": "01",
+            "code_answer": ["false", "false"],
+        });
+        assert!(!is_accepted(&value));
+        assert_eq!(verdict(&value), tr("verdict.wrong"));
+    }
+
+    #[test]
+    fn run_all_cases_passed_is_accepted() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        let value = json!({
+            "status_code": 10,
+            "status_msg": "通过",
+            "total_correct": 3,
+            "total_testcases": 3,
+            "compare_result": "111",
+        });
+        assert!(is_accepted(&value));
+        assert_eq!(verdict(&value), tr("verdict.accepted"));
+    }
+
+    #[test]
+    fn submit_wrong_answer_code_still_fails() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        let value = json!({
+            "status_code": 11,
+            "status_msg": "Wrong Answer",
+            "total_correct": 40,
+            "total_testcases": 50,
+        });
+        assert!(!is_accepted(&value));
+        assert_eq!(verdict(&value), tr("verdict.wrong"));
     }
 }

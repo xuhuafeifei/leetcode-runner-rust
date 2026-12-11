@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-fgbg-leetcode-runner"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "openidea-plugin",
  "pulldown-cmark",

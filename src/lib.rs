@@ -1184,6 +1184,20 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 
 const CONSOLE_JS: &str = r#"
 (function () {
+  // Always land on the newest log after a run/submit refresh.
+  function scrollBottom() {
+    var end = document.getElementById('console-end');
+    if (end && end.scrollIntoView) {
+      end.scrollIntoView({ block: 'end' });
+      return;
+    }
+    var root = document.scrollingElement || document.documentElement || document.body;
+    root.scrollTop = root.scrollHeight;
+  }
+  scrollBottom();
+  requestAnimationFrame(scrollBottom);
+  setTimeout(scrollBottom, 0);
+
   var api = window.openidea;
   if (!api || !api.postMessage) return;
   var menu = null;
@@ -2566,7 +2580,7 @@ impl Views for Runner {
                 let inner = if text.is_empty() {
                     format!("<p class=\"hint\">{}</p>", escape(&i18n::tr("console.empty")))
                 } else {
-                    format!("<pre>{}</pre>", escape(&text))
+                    format!("<pre>{}</pre><div id=\"console-end\"></div>", escape(&text))
                 };
                 let body = Body::Html(format!(
                     "<!doctype html><html><head><meta charset=\"utf-8\"><style>{}</style></head>\
