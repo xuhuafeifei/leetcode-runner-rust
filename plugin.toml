@@ -1,6 +1,6 @@
 id = "fgbg.leetcode-runner"
 name = "LeetCode Runner"
-version = "0.1.7"
+version = "0.1.8"
 description = "Solve LeetCode problems in the IDE: fetch the statement, write code, run and submit against the official judge."
 authors = ["飞哥不鸽"]
 license = "Apache-2.0"
@@ -39,6 +39,12 @@ id = "testcase"
 title = "LeetCode Runner: Edit Testcase"
 category = "LeetCode Runner"
 icon = "icons/testcase.svg"
+
+[[contributes.commands]]
+id = "reset-code"
+title = "LeetCode Runner: Restore Default Code"
+category = "LeetCode Runner"
+icon = "icons/reset-code.svg"
 
 [[contributes.commands]]
 id = "clear-console"
@@ -136,6 +142,11 @@ command = "submit"
 menu = "customEditor.toolbar"
 view = "statement"
 command = "testcase"
+
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "statement"
+command = "reset-code"
 
 # Match JetBrains leetcode-runner: Ctrl+Alt+9 run, Ctrl+Alt+0 submit.
 # On OpenIDEA's macOS IDEA keymap, Ctrl+Alt+0 is already view.resetZoom, so

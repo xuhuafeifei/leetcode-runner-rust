@@ -1,6 +1,6 @@
 [package]
 name = "openidea-plugin-fgbg-leetcode-runner"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 publish = false
 

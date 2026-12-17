@@ -49,12 +49,17 @@ const KEY_PANEL: &str = "view.panel"; // "account" | "list" | "calendar"
 const KEY_NAV_STACK: &str = "nav.stack"; // JSON array of panel ids
 const KEY_NAV_INDEX: &str = "nav.index";
 const KEY_LIST_ROWS: &str = "list.rows.html"; // cached problem-list markup (no chrome)
+/// Cooperative catalog fetch: one GraphQL page per view-message tick.
+const KEY_LIST_FETCH: &str = "list.fetch"; // JSON { skip, total, token }
 const KEY_TODAY_SLUG: &str = "today.slug";
 const KEY_TODAY_DONE: &str = "today.done";
 const KEY_CAL_YEAR: &str = "calendar.year";
 const KEY_CAL_MONTH: &str = "calendar.month";
 const KEY_CAL_SELECTED: &str = "calendar.selected";
+/// When set, the calendar HTML asks JS to post `calendar-fetch` after paint.
+const KEY_CAL_FETCH: &str = "calendar.fetch"; // "1" = need background refetch
 const STMT_LOADING_MARK: &str = "data-leetcode-loading=\"1\"";
+const LIST_PAGE: u32 = 100;
 /// Package SVGs from leetcode-runner (`icons/daily.svg` / `icons/flame.svg`), registered by
 /// `contributes.commands` and looked up via OpenIDEA's `ext:pluginIcon/<pluginId>/<fnv1a>` names.
 const ICON_TODAY: &str = "ext:pluginIcon/fgbg.leetcode-runner/7c3ddc0c";
@@ -434,6 +439,36 @@ fn paint_list(items: &[Brief]) {
     host::refresh_view(VIEW_ACCOUNT);
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct ListFetch {
+    skip: u32,
+    total: u64,
+    token: u64,
+}
+
+fn list_fetch_state() -> Option<ListFetch> {
+    get(KEY_LIST_FETCH).and_then(|json| serde_json::from_str(&json).ok())
+}
+
+fn store_list_fetch(state: &ListFetch) {
+    if let Ok(json) = serde_json::to_string(state) {
+        store(KEY_LIST_FETCH, &json);
+    }
+}
+
+fn clear_list_fetch() {
+    let _ = storage::delete(KEY_LIST_FETCH);
+}
+
+fn next_list_fetch_token() -> u64 {
+    let next = get("list.fetch.token")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        .saturating_add(1);
+    store("list.fetch.token", &next.to_string());
+    next
+}
+
 fn current_panel() -> String {
     let panel = get(KEY_PANEL).unwrap_or_default();
     if panel == "calendar" || panel == "account" || panel == "list" {
@@ -541,6 +576,7 @@ fn statement_i18n() -> serde_json::Value {
         "action.run",
         "action.submit",
         "action.testcase",
+        "action.resetCode",
         "action.refreshResult",
         "action.apply",
         "action.copy",
@@ -613,11 +649,20 @@ fn format_ac_rate(rate: f64) -> String {
 }
 
 fn account_shell(body: &str) -> String {
+    account_shell_with(body, None)
+}
+
+/// `fetch` kicks a zero-delay `postMessage` so the next page/calendar refetch
+/// runs as its own host call — other buttons can queue in between.
+fn account_shell_with(body: &str, fetch: Option<&str>) -> String {
     let signed_in = host::secret_is_set(api::COOKIE_SECRET);
     let chrome = browser_nav_html(signed_in);
+    let fetch_attr = fetch
+        .map(|kind| format!(" data-fetch=\"{}\"", escape(kind)))
+        .unwrap_or_default();
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>{ACCOUNT_CSS}</style></head>\
-         <body>{chrome}{body}<script>{ACCOUNT_JS}</script></body></html>"
+         <body{fetch_attr}>{chrome}{body}<script>{ACCOUNT_JS}</script></body></html>"
     )
 }
 
@@ -865,10 +910,11 @@ fn problems_html(problems: &[Brief], zh: bool, banner: Option<&str>, total_filte
     } else {
         String::new()
     };
-    account_shell(&format!(
-        "{head}{}<div class=\"list\">{rows}</div>{more}",
-        filter_bar_html()
-    ))
+    let fetch = list_fetch_state().map(|_| "list");
+    account_shell_with(
+        &format!("{head}{}<div class=\"list\">{rows}</div>{more}", filter_bar_html()),
+        fetch,
+    )
 }
 
 fn cal_month_key(year: i32, month: u32) -> String {
@@ -935,6 +981,17 @@ fn cached_month_challenges(year: i32, month: u32) -> Vec<crate::model::DailyChal
         .unwrap_or_default()
 }
 
+/// Current-month cache fetched earlier in the month is missing later days
+/// (e.g. cached on the 11th → 12–14 look empty until we refetch).
+fn month_cache_missing_today(year: i32, month: u32, list: &[crate::model::DailyChallenge]) -> bool {
+    let (ty, tm, td) = today_ymd();
+    if year != ty || month != tm {
+        return false;
+    }
+    let today = format!("{ty}-{tm:02}-{td:02}");
+    !list.iter().any(|c| c.date == today)
+}
+
 fn load_month_challenges(year: i32, month: u32) -> Result<Vec<crate::model::DailyChallenge>, Error> {
     load_month_challenges_opts(year, month, false)
 }
@@ -950,7 +1007,13 @@ fn load_month_challenges_opts(
             .and_then(|json| serde_json::from_str::<Vec<crate::model::DailyChallenge>>(&json).ok())
             .filter(|list| !list.is_empty())
         {
-            return Ok(list);
+            if !month_cache_missing_today(year, month, &list) {
+                return Ok(list);
+            }
+            host::log(
+                LogLevel::Info,
+                &format!("calendar cache stale for {year}-{month:02}; refetching"),
+            );
         }
     }
     let config = Config::load();
@@ -1072,33 +1135,42 @@ fn calendar_html(year: i32, month: u32, selected: &str, challenges: &[crate::mod
         format!("{} {year}", NAMES.get((month as usize).saturating_sub(1)).copied().unwrap_or("?"))
     };
 
-    account_shell(&format!(
-        "<div class=\"cal\">\
-           <div class=\"cal-head\">\
-             <h2>{}</h2>\
-             <div class=\"cal-nav\">\
-               <button type=\"button\" data-cal=\"prev\" title=\"{}\">‹</button>\
-               <button type=\"button\" data-cal=\"today\" title=\"{}\">{}</button>\
-               <button type=\"button\" data-cal=\"next\" title=\"{}\">›</button>\
-             </div>\
-           </div>\
-           {week}{cells}\
-           <p class=\"cal-hint\">{}</p>\
-           {card}\
-         </div>",
-        escape(&title),
-        escape(&i18n::tr("calendar.prev")),
-        escape(&i18n::tr("calendar.today")),
-        escape(&i18n::tr("calendar.todayShort")),
-        escape(&i18n::tr("calendar.next")),
-        escape(&i18n::tr("calendar.dotHint")),
-    ))
+    let fetch = (get(KEY_CAL_FETCH).as_deref() == Some("1")).then_some("calendar");
+    account_shell_with(
+        &format!(
+            "<div class=\"cal\">\
+               <div class=\"cal-head\">\
+                 <h2>{}</h2>\
+                 <div class=\"cal-nav\">\
+                   <button type=\"button\" data-cal=\"prev\" title=\"{}\">‹</button>\
+                   <button type=\"button\" data-cal=\"today\" title=\"{}\">{}</button>\
+                   <button type=\"button\" data-cal=\"next\" title=\"{}\">›</button>\
+                 </div>\
+               </div>\
+               {week}{cells}\
+               <p class=\"cal-hint\">{}</p>\
+               {card}\
+             </div>",
+            escape(&title),
+            escape(&i18n::tr("calendar.prev")),
+            escape(&i18n::tr("calendar.today")),
+            escape(&i18n::tr("calendar.todayShort")),
+            escape(&i18n::tr("calendar.next")),
+            escape(&i18n::tr("calendar.dotHint")),
+        ),
+        fetch,
+    )
 }
 
 const ACCOUNT_JS: &str = r#"
 (function () {
   var api = window.openidea;
   if (!api || !api.postMessage) return;
+  // Cooperative background work: one host call per tick so the plugin stays responsive.
+  var fetchKind = document.body.getAttribute('data-fetch');
+  if (fetchKind === 'list' || fetchKind === 'calendar') {
+    setTimeout(function () { api.postMessage(fetchKind === 'list' ? 'list-fetch-continue' : 'calendar-fetch'); }, 0);
+  }
   var lastSlug = '';
   var lastAt = 0;
   document.addEventListener('click', function (event) {
@@ -2083,6 +2155,44 @@ impl Runner {
         }
     }
 
+    /// Replace the open solution's marked core with LeetCode's official starter
+    /// (same place as Run / Submit: coding toolbar + console).
+    fn reset_default_code(&mut self, ctx: &Invocation) -> Result<Option<String>, Error> {
+        let config = Config::load();
+        let (project, relative) = active_solution(ctx).ok_or_else(|| Error::Failed(i18n::tr("error.noSolution")))?;
+        let slug = slug_of_path(&relative).ok_or_else(|| Error::Failed(i18n::tr("error.noSolution")))?;
+        let lang_slug = std::path::Path::new(&relative)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .and_then(lang::by_ext)
+            .map(|language| language.slug.to_owned())
+            .unwrap_or_else(|| config.lang.clone());
+        if !host::confirm(&i18n::tr("notify.title"), &i18n::tr("resetCode.confirm")).unwrap_or(false) {
+            return Ok(None);
+        }
+        let task = host::begin_task(&i18n::tr("action.resetCode"), true);
+        let question = Self::client(&config).for_question().question(&slug)?;
+        if task.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        store(&qid_key(&slug), &question.question_id);
+        store(&input_key(&slug), &question.sample_input());
+        let starter = question.snippet(&lang_slug).map(str::to_owned);
+        let Some(starter) = starter.filter(|code| !code.trim().is_empty()) else {
+            return Err(Error::Failed(i18n::tr("resetCode.missing")));
+        };
+        let comment = lang::header_comment(&lang_slug);
+        let current = match project.document(&relative) {
+            Ok(document) => document.text,
+            Err(_) => project.read_file(&relative)?,
+        };
+        let next = code::replace_core(&current, &starter, comment);
+        project.write_file(&relative, &next)?;
+        let message = i18n::tr("resetCode.done");
+        notify(NotificationLevel::Info, &message);
+        Ok(Some(message))
+    }
+
     /// The statement for a problem, fetched and cached the first time a file is opened.
     fn load_statement(&mut self, slug: &str) -> Result<(String, String), Error> {
         let config = Config::load();
@@ -2113,44 +2223,87 @@ impl Runner {
         Ok((title, html))
     }
 
-    /// Fetches every problem (paged). Paints after the first page, then only
-    /// occasionally while paging (full HTML rebuilds are expensive), and once more at the end.
+    /// Starts a cooperative catalog fetch: first page paints immediately; more
+    /// pages continue via `list-fetch-continue` view messages so other actions
+    /// can run between pages.
     fn refresh_list(&mut self, keyword: Option<&str>) -> Result<Option<String>, Error> {
-        let config = Config::load();
-        let mut client = Self::client(&config);
-        let task = host::begin_task(&i18n::tr("list.loading"), true);
-        let mut all: Vec<Brief> = Vec::new();
-        let mut skip: u32 = 0;
-        let mut total: u64 = 0;
-        let mut page_n: u32 = 0;
         let _ = storage::delete(KEY_QUERY);
         reset_list_visible();
-        loop {
-            if task.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            let (page, has_more, page_total) = client.questions(keyword, skip, 100)?;
-            total = page_total;
-            let empty = page.is_empty();
-            all.extend(page);
-            skip += 100;
-            page_n += 1;
-            task.report(all.len() as u32, Some(total as u32), Some(&i18n::tr("list.loading")));
-            let done = !has_more || empty || all.len() as u64 >= total;
-            // First page → immediate UI; then every 5 pages; always paint the final page.
-            if page_n == 1 || done || page_n % 5 == 0 {
-                if page_n == 1 {
-                    nav_push("list");
-                }
-                paint_list(&all);
-            } else {
-                store_list_data(&all);
-            }
-            if done {
-                break;
-            }
+        clear_list_fetch();
+        store_list_data(&[]);
+        invalidate_list_rows();
+        nav_push("list");
+        self.fetch_list_page(keyword, 0, next_list_fetch_token())
+    }
+
+    /// One GraphQL page (100 problems). Schedules the next page through the
+    /// account webview when more remain.
+    fn fetch_list_page(&mut self, keyword: Option<&str>, skip: u32, token: u64) -> Result<Option<String>, Error> {
+        let task = host::begin_task(&i18n::tr("list.loading"), true);
+        if task.is_cancelled() {
+            clear_list_fetch();
+            return Err(Error::Cancelled);
         }
-        Ok(Some(i18n::tr_with("list.count", &[("shown", format!("{} / {total}", all.len()))])))
+        let config = Config::load();
+        let mut client = Self::client(&config);
+        let (page, has_more, page_total) = client.questions(keyword, skip, LIST_PAGE)?;
+        if task.is_cancelled() {
+            clear_list_fetch();
+            return Err(Error::Cancelled);
+        }
+        let page_len = page.len();
+        let empty = page_len == 0;
+        let mut all = if skip == 0 { Vec::new() } else { cached_list() };
+        all.extend(page);
+        let total = if page_total > 0 { page_total } else { all.len() as u64 };
+        let done = !has_more || empty || all.len() as u64 >= total || page_len < LIST_PAGE as usize;
+        paint_list(&all);
+        if done {
+            clear_list_fetch();
+            Ok(Some(i18n::tr_with(
+                "list.count",
+                &[("shown", format!("{} / {total}", all.len()))],
+            )))
+        } else {
+            store_list_fetch(&ListFetch {
+                skip: skip.saturating_add(LIST_PAGE),
+                total,
+                token,
+            });
+            // Re-render so `data-fetch="list"` schedules the next tick.
+            host::refresh_view(VIEW_ACCOUNT);
+            Ok(Some(i18n::tr_with(
+                "list.loadingProgress",
+                &[("shown", all.len().to_string()), ("total", total.to_string())],
+            )))
+        }
+    }
+
+    fn continue_list_fetch(&mut self) -> Result<(), Error> {
+        let Some(state) = list_fetch_state() else {
+            return Ok(());
+        };
+        // A newer refresh invalidated this continuation.
+        if get("list.fetch.token").and_then(|v| v.parse().ok()) != Some(state.token) {
+            clear_list_fetch();
+            return Ok(());
+        }
+        let _ = self.fetch_list_page(None, state.skip, state.token)?;
+        Ok(())
+    }
+
+    fn continue_calendar_fetch(&mut self) -> Result<(), Error> {
+        if get(KEY_CAL_FETCH).as_deref() != Some("1") {
+            return Ok(());
+        }
+        let _ = storage::delete(KEY_CAL_FETCH);
+        let (ty, tm, _) = today_ymd();
+        let year = get(KEY_CAL_YEAR).and_then(|v| v.parse().ok()).unwrap_or(ty);
+        let month = get(KEY_CAL_MONTH).and_then(|v| v.parse().ok()).unwrap_or(tm);
+        // KEY_CAL_FETCH is only set when the cache is missing today — always refetch.
+        let _ = load_month_challenges_opts(year, month, true)?;
+        host::refresh_view(VIEW_ACCOUNT);
+        Ok(())
     }
 
     fn search(&mut self) -> Result<Option<String>, Error> {
@@ -2336,7 +2489,8 @@ impl Runner {
         nav_push("calendar");
         host::refresh_view(VIEW_ACCOUNT);
         let opened = self.open_slug(ctx, &slug)?;
-        if let Ok(challenges) = load_month_challenges(y, m) {
+        // Force-refresh the current month so overnight / mid-month cache cannot hide today.
+        if let Ok(challenges) = load_month_challenges_opts(y, m, true) {
             if let Some(today) = challenges.iter().find(|c| c.date == selected) {
                 if let Some(s) = today.question.as_ref().and_then(|q| q.title_slug.clone()) {
                     store(KEY_TODAY_SLUG, &s);
@@ -2377,7 +2531,9 @@ impl Runner {
         store(KEY_CAL_MONTH, &month.to_string());
         store(KEY_CAL_SELECTED, &selected);
         store(KEY_PANEL, "calendar");
-        let _ = load_month_challenges(year, month)?;
+        // Jumping to "今" must refetch — mid-month cache often stops at an older day.
+        let force = action == "today";
+        let _ = load_month_challenges_opts(year, month, force)?;
         host::refresh_view(VIEW_ACCOUNT);
         Ok(())
     }
@@ -2464,6 +2620,7 @@ impl Plugin for Runner {
                 Ok(None)
             }
             "testcase" => self.open_testcase(ctx),
+            "reset-code" => self.reset_default_code(ctx),
             "clear-console" => {
                 let _ = storage::delete(KEY_CONSOLE);
                 host::refresh_view(VIEW_CONSOLE);
@@ -2534,11 +2691,32 @@ impl Views for Runner {
                     let year = get(KEY_CAL_YEAR).and_then(|v| v.parse().ok()).unwrap_or(ty);
                     let month = get(KEY_CAL_MONTH).and_then(|v| v.parse().ok()).unwrap_or(tm);
                     let selected = get(KEY_CAL_SELECTED).unwrap_or_else(|| format!("{ty}-{tm:02}-{td:02}"));
+                    // Never block render on GraphQL — paint cache, kick a background refetch if stale.
                     let challenges = cached_month_challenges(year, month);
+                    if month_cache_missing_today(year, month, &challenges) {
+                        store(KEY_CAL_FETCH, "1");
+                    }
                     Body::Html(calendar_html(year, month, &selected, &challenges, content_zh()))
                 } else if signed_in && !show_account {
-                    let banner = filtering.then_some(status.as_str());
-                    Body::Html(problems_html(&problems, content_zh(), banner, total_filtered))
+                    let banner = if let Some(fetch) = list_fetch_state() {
+                        Some(i18n::tr_with(
+                            "list.loadingProgress",
+                            &[
+                                ("shown", cached_list().len().to_string()),
+                                ("total", fetch.total.to_string()),
+                            ],
+                        ))
+                    } else if filtering {
+                        Some(status.clone())
+                    } else {
+                        None
+                    };
+                    Body::Html(problems_html(
+                        &problems,
+                        content_zh(),
+                        banner.as_deref(),
+                        total_filtered,
+                    ))
                 } else {
                     Body::Html(account_html(&config, get(KEY_NAME).as_deref(), signed_in))
                 };
@@ -2591,6 +2769,7 @@ impl Views for Runner {
                     .button(Button::new("run", &i18n::tr("action.run")).icon("run"))
                     .button(Button::new("submit", &i18n::tr("action.submit")).icon("upload"))
                     .button(Button::new("testcase", &i18n::tr("action.testcase")).icon("file-code"))
+                    .button(Button::new("reset-code", &i18n::tr("action.resetCode")).icon("revert"))
                     .button(Button::new("clear", &i18n::tr("action.clear"))))
             }
             _ => Ok(View::message("")),
@@ -2616,6 +2795,14 @@ impl Views for Runner {
                             notify(NotificationLevel::Error, &message);
                             console_write(&format!("error: {message}\n\n"));
                             post_statement(serde_json::json!({ "tab": "problem", "error": escape(&message) }));
+                        }
+                        return Ok(());
+                    }
+                    "reset-code" => {
+                        if let Err(error) = self.reset_default_code(ctx) {
+                            let message = error.to_string();
+                            notify(NotificationLevel::Error, &message);
+                            console_write(&format!("error: {message}\n\n"));
                         }
                         return Ok(());
                     }
@@ -2737,6 +2924,14 @@ impl Views for Runner {
                     host::refresh_view(VIEW_ACCOUNT);
                     return Ok(());
                 }
+                if message == "list-fetch-continue" {
+                    self.continue_list_fetch()?;
+                    return Ok(());
+                }
+                if message == "calendar-fetch" {
+                    self.continue_calendar_fetch()?;
+                    return Ok(());
+                }
             }
             // List rows already open via `open-problem:` from ACCOUNT_JS.
             // Ignoring Activate avoids a second queued open (and another dialog).
@@ -2803,6 +2998,10 @@ impl Views for Runner {
             }
             (VIEW_CONSOLE, "testcase") => {
                 let _ = self.open_testcase(ctx);
+                return Ok(());
+            }
+            (VIEW_CONSOLE, "reset-code") => {
+                let _ = self.reset_default_code(ctx);
                 return Ok(());
             }
             (VIEW_CONSOLE, "clear") => {
